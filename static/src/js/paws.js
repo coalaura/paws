@@ -15,7 +15,9 @@ import { dropdown } from "./dropdown.js";
 import { Gallery } from "./gallery.js";
 import { bindImage, bindResponsiveImage, releaseImage, releaseImages, acquireImage, imageDataURL } from "./image-assets.js";
 import { stream } from "./image-stream.js";
-import { adjustImageTones } from "./image-transform.js";
+import { ImageAdjustmentKeys, adjustImageTones, drawEditedImage, imageFrame, imageAdjustments, hasImageAdjustments } from "./image-transform.js";
+import { fitCropAspect, resizeCrop } from "./crop-geometry.js";
+import { EditHistory } from "./edit-history.js";
 import { connectDB, load, store, loadJobs, persistJobs, importAsset, isAssetId, deriveAsset, assetInfo, retainAsset } from "./storage.js";
 
 const MaxImages = 4,
@@ -67,12 +69,19 @@ const $loader = document.getElementById("global-loader"),
 	$cropImage = document.getElementById("crop-image"),
 	$cropSelection = document.getElementById("crop-selection"),
 	$cropTitle = document.getElementById("crop-title"),
-	$cropBrightness = document.getElementById("crop-brightness"),
-	$cropContrast = document.getElementById("crop-contrast"),
-	$cropBrightnessValue = document.getElementById("crop-brightness-value"),
-	$cropContrastValue = document.getElementById("crop-contrast-value"),
+	$cropAdjustmentInputs = $cropModal.querySelectorAll(".crop-adjustments input"),
+	$cropTabs = $cropModal.querySelectorAll(".crop-tab"),
+	$cropAspectMode = document.getElementById("crop-aspect-mode"),
+	$cropRatioFields = document.getElementById("crop-ratio-fields"),
+	$cropRatioWidth = document.getElementById("crop-ratio-width"),
+	$cropRatioHeight = document.getElementById("crop-ratio-height"),
+	$cropRatioError = document.getElementById("crop-ratio-error"),
+	$clearCropBtn = document.getElementById("clear-crop-btn"),
 	$closeCropModal = document.getElementById("close-crop-modal"),
 	$resetCropBtn = document.getElementById("reset-crop-btn"),
+	$cropUndo = document.getElementById("crop-undo"),
+	$cropRedo = document.getElementById("crop-redo"),
+	$cropCompare = document.getElementById("crop-compare"),
 	$applyCropBtn = document.getElementById("apply-crop-btn"),
 	$resizeModal = document.getElementById("resize-modal"),
 	$resizeForm = document.getElementById("resize-form"),
@@ -138,6 +147,16 @@ let referenceImages = load("referenceImages", []),
 	cropController = null,
 	cropSourceImage = null,
 	cropPreviewFrame = 0,
+	cropTrigger = null,
+	cropOriginalRatio = 1,
+	cropAspectRatio = 0,
+	cropOrientation = {
+		rotation: 0,
+		flipX: false,
+		flipY: false
+	},
+	cropHistory = null,
+	cropComparing = false,
 	crop = null,
 	cropDrag = null,
 	resizeState = null,
@@ -354,8 +373,10 @@ async function openResizeModal(item, trigger) {
 			return;
 		}
 
-		state.width = Math.max(1, Math.round(original.width * (item.crop?.width || 1)));
-		state.height = Math.max(1, Math.round(original.height * (item.crop?.height || 1)));
+		const frame = imageFrame(original.width, original.height, item);
+
+		state.width = Math.max(1, Math.round(frame.width * (item.crop?.width || 1)));
+		state.height = Math.max(1, Math.round(frame.height * (item.crop?.height || 1)));
 		state.max = Math.max(current.width, current.height);
 
 		$resizeWidth.max = state.width;
@@ -526,9 +547,229 @@ function renderCropSelection() {
 	$cropSelection.style.height = `${crop.height * 100}%`;
 }
 
+function resetCropAspect() {
+	$cropAspectMode.value = "free";
+	$cropRatioWidth.value = 1;
+	$cropRatioHeight.value = 1;
+
+	updateCropAspectRatio();
+}
+
+function updateCropAspectRatio() {
+	const custom = $cropAspectMode.value === "custom",
+		valid = !custom || ($cropRatioWidth.validity.valid && $cropRatioHeight.validity.valid);
+
+	$cropRatioFields.hidden = !custom;
+	$cropRatioError.hidden = valid;
+	$applyCropBtn.disabled = !valid || $cropModal.classList.contains("loading");
+
+	if (!valid) {
+		return;
+	}
+
+	const mode = $cropAspectMode.value,
+		preset = mode.split(":"),
+		pixelRatio = custom ? $cropRatioWidth.valueAsNumber / $cropRatioHeight.valueAsNumber : mode === "original" ? cropOriginalRatio : Number(preset[0]) / Number(preset[1]);
+
+	// Crop coordinates are fractions of the oriented frame, not pixel dimensions.
+	cropAspectRatio = mode === "free" ? 0 : pixelRatio / cropFrameRatio();
+	cropDrag = null;
+
+	if (crop) {
+		crop = fitCropAspect(crop, cropAspectRatio);
+
+		renderCropSelection();
+	}
+}
+
+function stepRangeWithWheel(event) {
+	const input = event.currentTarget;
+
+	if (!event.deltaY || event.ctrlKey || input.disabled) {
+		return;
+	}
+
+	event.preventDefault();
+
+	const previous = input.value;
+
+	if (event.deltaY > 0) {
+		input.stepDown();
+	} else {
+		input.stepUp();
+	}
+
+	if (input.value !== previous) {
+		input.dispatchEvent(new Event("input", { bubbles: true }));
+		input.dispatchEvent(new Event("change", { bubbles: true }));
+	}
+}
+
 function updateCropAdjustments() {
-	$cropBrightnessValue.value = $cropBrightness.value;
-	$cropContrastValue.value = $cropContrast.value;
+	for (const input of $cropAdjustmentInputs) {
+		document.getElementById(`${input.id}-value`).value = Number(input.value) > 0 ? `+${input.value}` : input.value;
+		document.getElementById(`${input.id}-reset`).disabled = Number(input.value) === Number(input.defaultValue);
+	}
+}
+
+function readCropAdjustments() {
+	const adjustments = { ...cropOrientation };
+
+	for (const input of $cropAdjustmentInputs) {
+		adjustments[input.id.slice(5)] = Number(input.value);
+	}
+
+	return adjustments;
+}
+
+function cropFrameRatio() {
+	return cropOrientation.rotation % 180 ? 1 / cropOriginalRatio : cropOriginalRatio;
+}
+
+function cropSnapshot() {
+	return {
+		crop: { ...crop },
+		adjustments: readCropAdjustments(),
+		aspect: $cropAspectMode.value,
+		ratioWidth: $cropRatioWidth.value,
+		ratioHeight: $cropRatioHeight.value
+	};
+}
+
+function commitCropHistory() {
+	if (!crop || !cropHistory) {
+		return;
+	}
+
+	cropHistory.push(cropSnapshot());
+	$cropUndo.disabled = !cropHistory.canUndo;
+	$cropRedo.disabled = !cropHistory.canRedo;
+}
+
+function moveCropHistory(direction) {
+	if (!cropHistory || $cropModal.classList.contains("loading")) {
+		return;
+	}
+
+	commitCropHistory();
+
+	const state = cropHistory.move(direction);
+
+	crop = state.crop;
+
+	cropOrientation = {
+		rotation: state.adjustments.rotation,
+		flipX: state.adjustments.flipX,
+		flipY: state.adjustments.flipY
+	};
+
+	$cropAspectMode.value = state.aspect;
+	$cropRatioWidth.value = state.ratioWidth;
+	$cropRatioHeight.value = state.ratioHeight;
+
+	for (const input of $cropAdjustmentInputs) {
+		input.value = state.adjustments[input.id.slice(5)];
+	}
+
+	updateCropAspectRatio();
+
+	// Preserve the exact snapshot, including a temporary Shift-constrained crop.
+	crop = state.crop;
+
+	refreshCropEditor();
+
+	$cropUndo.disabled = !cropHistory.canUndo;
+	$cropRedo.disabled = !cropHistory.canRedo;
+}
+
+function refreshCropEditor() {
+	updateCropAdjustments();
+
+	for (const button of $cropModal.querySelectorAll("[data-crop-transform^='flip']")) {
+		button.setAttribute("aria-pressed", String(Boolean(cropOrientation[button.dataset.cropTransform])));
+	}
+
+	renderCropPreview();
+	renderCropSelection();
+}
+
+function setCropComparing(active) {
+	cropComparing = active && Boolean(cropSourceImage);
+
+	$cropCompare.setAttribute("aria-pressed", String(cropComparing));
+	$cropStage.classList.toggle("crop-comparing", cropComparing);
+	document.getElementById("crop-original-label").hidden = !cropComparing;
+
+	renderCropPreview();
+}
+
+function resetCropTab(tab) {
+	commitCropHistory();
+
+	if (tab === "crop" || tab === "all") {
+		crop = { x: 0, y: 0, width: 1, height: 1 };
+
+		cropOrientation = {
+			rotation: 0,
+			flipX: false,
+			flipY: false
+		};
+
+		resetCropAspect();
+	}
+
+	const panel = tab === "all" ? $cropModal : document.getElementById(`crop-panel-${tab}`);
+
+	for (const input of panel.querySelectorAll('.crop-adjustments input')) {
+		input.value = 0;
+	}
+
+	refreshCropEditor();
+	commitCropHistory();
+}
+
+function transformCrop(action) {
+	commitCropHistory();
+
+	if (action === "flipX" || action === "flipY") {
+		cropOrientation[action] = !cropOrientation[action];
+		crop[action === "flipX" ? "x" : "y"] = action === "flipX" ? 1 - crop.x - crop.width : 1 - crop.y - crop.height;
+
+		document.getElementById("crop-straighten").value *= -1;
+	} else {
+		const right = action === "right",
+			previous = cropOrientation;
+
+		cropOrientation = {
+			rotation: (previous.rotation + (right ? 90 : 270)) % 360,
+			flipX: previous.flipY,
+			flipY: previous.flipX
+		};
+
+		crop = {
+			x: right ? 1 - crop.y - crop.height : crop.y,
+			y: right ? crop.x : 1 - crop.x - crop.width,
+			width: crop.height,
+			height: crop.width
+		};
+	}
+
+	updateCropAspectRatio();
+	refreshCropEditor();
+	commitCropHistory();
+}
+
+function selectCropTab(selected) {
+	for (const tab of $cropTabs) {
+		const active = tab === selected;
+
+		tab.setAttribute("aria-selected", String(active));
+		tab.tabIndex = active ? 0 : -1;
+		document.getElementById(tab.getAttribute("aria-controls")).hidden = !active;
+	}
+
+	$cropStage.classList.toggle("crop-stage-readonly", selected !== $cropTabs[0]);
+	cropDrag = null;
 }
 
 function renderCropPreview() {
@@ -536,50 +777,92 @@ function renderCropPreview() {
 		return;
 	}
 
-	const brightness = Number($cropBrightness.value),
-		contrast = Number($cropContrast.value);
-
-	const scale = Math.min(1, 1000 / Math.max(cropSourceImage.naturalWidth, cropSourceImage.naturalHeight)),
+	const adjustments = readCropAdjustments(),
+		frame = imageFrame(cropSourceImage.naturalWidth, cropSourceImage.naturalHeight, adjustments),
+		scale = Math.min(1, 1000 / Math.max(frame.width, frame.height)),
 		canvas = $cropImage;
 
-	canvas.width = Math.max(1, Math.round(cropSourceImage.naturalWidth * scale));
-	canvas.height = Math.max(1, Math.round(cropSourceImage.naturalHeight * scale));
+	canvas.width = Math.max(1, Math.round(frame.width * scale));
+	canvas.height = Math.max(1, Math.round(frame.height * scale));
 
-	const context = canvas.getContext("2d");
+	const context = canvas.getContext("2d", { willReadFrequently: true });
 
-	context.drawImage(cropSourceImage, 0, 0, canvas.width, canvas.height);
+	if (cropComparing) {
+		const originalScale = Math.min(canvas.width / cropSourceImage.naturalWidth, canvas.height / cropSourceImage.naturalHeight),
+			width = cropSourceImage.naturalWidth * originalScale,
+			height = cropSourceImage.naturalHeight * originalScale;
 
-	adjustImageTones(context, canvas.width, canvas.height, brightness, contrast);
+		context.drawImage(cropSourceImage, (canvas.width - width) / 2, (canvas.height - height) / 2, width, height);
+
+		return;
+	}
+
+	drawEditedImage(context, cropSourceImage, canvas.width, canvas.height, adjustments);
+
+	adjustImageTones(context, canvas.width, canvas.height, adjustments);
 }
 
 function openCropModal(item, isGeneration = false) {
+	const trigger = document.activeElement;
+
 	closeCropModal();
 
+	cropTrigger = trigger;
 	cropController = new AbortController();
 	cropItem = isGeneration ? null : item;
 	cropJob = isGeneration ? item : null;
 
 	crop = item.crop ? { ...item.crop } : { x: 0, y: 0, width: 1, height: 1 };
+	cropOriginalRatio = 1;
+	cropOrientation = {
+		rotation: item.rotation || 0,
+		flipX: Boolean(item.flipX),
+		flipY: Boolean(item.flipY)
+	};
 
-	$cropBrightness.value = item.brightness || 0;
-	$cropContrast.value = item.contrast || 0;
+	resetCropAspect();
+
+	for (const input of $cropAdjustmentInputs) {
+		input.value = item[input.id.slice(5)] || 0;
+	}
+
 	$cropTitle.textContent = isGeneration ? "Edit Generation" : "Edit Reference";
 
 	updateCropAdjustments();
+	selectCropTab($cropTabs[0]);
 
-	const source = new Image();
+	cropHistory = new EditHistory(cropSnapshot());
+
+	$cropUndo.disabled = true;
+	$cropRedo.disabled = true;
+
+	const source = new Image(),
+		original = isGeneration ? item.originalResult || item.result : item.original;
 
 	cropSourceImage = source;
 
-	source.onload = () => {
-		if (cropSourceImage === source) {
-			renderCropPreview();
-			renderCropSelection();
+	source.onload = async () => {
+		try {
+			const info = await assetInfo(original);
+
+			if (cropSourceImage === source) {
+				cropOriginalRatio = info.width / info.height;
+
+				updateCropAspectRatio();
+				refreshCropEditor();
+			}
+		} catch (error) {
+			if (cropSourceImage === source) {
+				closeCropModal();
+
+				alert(`Could not load image: ${error.message}`);
+			}
 		}
 	};
 
-	bindImage(source, isGeneration ? item.originalResult || item.result : item.original, 1000);
+	bindImage(source, original, 1000);
 	$cropModal.classList.add("open");
+	$cropTabs[0].focus();
 
 	requestAnimationFrame(renderCropSelection);
 }
@@ -603,11 +886,17 @@ function closeCropModal() {
 	cropItem = null;
 	cropJob = null;
 	cropSourceImage = null;
+	cropHistory = null;
+
+	setCropComparing(false);
 
 	cancelAnimationFrame(cropPreviewFrame);
 
 	crop = null;
 	cropDrag = null;
+
+	cropTrigger?.focus();
+	cropTrigger = null;
 }
 
 function updateComparisonPosition() {
@@ -1668,8 +1957,10 @@ async function startGenerationJob(retryJob = null) {
 
 		delete job.originalResult;
 		delete job.crop;
-		delete job.brightness;
-		delete job.contrast;
+
+		for (const key of ImageAdjustmentKeys) {
+			delete job[key];
+		}
 
 		job.error = null;
 		job.cost = null;
@@ -2388,10 +2679,9 @@ $resizeForm.addEventListener("submit", async event => {
 	try {
 		const result = await deriveAsset(item.original, {
 			crop: item.crop,
-			brightness: item.brightness || 0,
-			contrast: item.contrast || 0,
+			...imageAdjustments(item),
 			max: max,
-			format: max || item.crop || item.brightness || item.contrast ? "image/png" : undefined
+			format: max || item.crop || hasImageAdjustments(item) ? "image/png" : undefined
 		}, state.controller.signal);
 
 		if (resizeState !== state || !referenceImages.includes(item)) {
@@ -2421,19 +2711,137 @@ $resizeForm.addEventListener("submit", async event => {
 	}
 });
 
+$cropTabs.forEach((tab, index) => {
+	tab.addEventListener("click", () => selectCropTab(tab));
+
+	tab.addEventListener("keydown", event => {
+		let next = index;
+
+		switch (event.key) {
+			case "ArrowLeft":
+				next = (index + $cropTabs.length - 1) % $cropTabs.length;
+
+				break;
+			case "ArrowRight":
+				next = (index + 1) % $cropTabs.length;
+
+				break;
+			case "Home":
+				next = 0;
+
+				break;
+			case "End":
+				next = $cropTabs.length - 1;
+
+				break;
+			default:
+				return;
+		}
+
+		event.preventDefault();
+		selectCropTab($cropTabs[next]);
+		$cropTabs[next].focus();
+	});
+});
+
+$cropModal.addEventListener("keydown", event => {
+	if (event.key !== "Tab") {
+		return;
+	}
+
+	const controls = Array.from($cropModal.querySelectorAll("button:not(:disabled), input:not(:disabled), select:not(:disabled), [tabindex='0']")).filter(control => control.tabIndex >= 0 && !control.closest("[hidden]")),
+		first = controls[0],
+		last = controls[controls.length - 1];
+
+	if (event.shiftKey && document.activeElement === first) {
+		event.preventDefault();
+		last.focus();
+	} else if (!event.shiftKey && document.activeElement === last) {
+		event.preventDefault();
+		first.focus();
+	}
+});
+
+$clearCropBtn.addEventListener("click", () => {
+	commitCropHistory();
+	crop = { x: 0, y: 0, width: 1, height: 1 };
+
+	resetCropAspect();
+	renderCropSelection();
+	commitCropHistory();
+});
+
 $resetCropBtn.addEventListener("click", () => {
 	if (!cropItem && !cropJob) {
 		return;
 	}
 
-	crop = { x: 0, y: 0, width: 1, height: 1 };
+	resetCropTab("all");
+});
 
-	$cropBrightness.value = 0;
-	$cropContrast.value = 0;
+$cropModal.querySelectorAll("[data-reset-tab]").forEach(button => {
+	button.addEventListener("click", () => resetCropTab(button.dataset.resetTab));
+});
 
-	updateCropAdjustments();
-	renderCropPreview();
-	renderCropSelection();
+$cropModal.querySelectorAll("[data-crop-transform]").forEach(button => {
+	button.addEventListener("click", () => transformCrop(button.dataset.cropTransform));
+});
+
+$cropUndo.addEventListener("click", () => moveCropHistory(-1));
+$cropRedo.addEventListener("click", () => moveCropHistory(1));
+
+$cropModal.addEventListener("keydown", event => {
+	const undo = event.key.toLowerCase() === "z",
+		redo = event.key.toLowerCase() === "y",
+		textInput = event.target.matches('input:not([type="range"]), textarea, [contenteditable="true"]');
+
+	if (!(event.ctrlKey || event.metaKey) || event.altKey || textInput || (!undo && !redo)) {
+		return;
+	}
+
+	event.preventDefault();
+
+	moveCropHistory(redo || event.shiftKey ? 1 : -1);
+});
+
+$cropCompare.addEventListener("pointerdown", event => {
+	if (event.button !== 0) {
+		return;
+	}
+
+	$cropCompare.setPointerCapture(event.pointerId);
+
+	setCropComparing(true);
+});
+
+for (const eventName of ["pointerup", "pointercancel", "lostpointercapture", "blur"]) {
+	$cropCompare.addEventListener(eventName, () => setCropComparing(false));
+}
+
+$cropCompare.addEventListener("keydown", event => {
+	if (event.key === " " || event.key === "Enter") {
+		event.preventDefault();
+
+		if (!event.repeat) {
+			setCropComparing(true);
+		}
+	}
+});
+
+$cropCompare.addEventListener("keyup", event => {
+	if (event.key === " " || event.key === "Enter") {
+		event.preventDefault();
+
+		setCropComparing(false);
+	}
+});
+
+window.addEventListener("blur", () => setCropComparing(false));
+
+document.addEventListener("visibilitychange", () => {
+	if (document.hidden) {
+		setCropComparing(false);
+	}
 });
 
 $applyCropBtn.addEventListener("click", async () => {
@@ -2444,18 +2852,16 @@ $applyCropBtn.addEventListener("click", async () => {
 	$cropModal.classList.add("loading");
 
 	const selection = crop.x === 0 && crop.y === 0 && crop.width === 1 && crop.height === 1 ? undefined : { ...crop },
-		brightness = Number($cropBrightness.value),
-		contrast = Number($cropContrast.value),
+		adjustments = readCropAdjustments(),
 		session = cropSession,
 		job = cropJob,
 		item = cropItem,
 		signal = cropController.signal,
 		original = job ? job.originalResult || job.result : item.original,
-		hasEdits = Boolean(selection || brightness || contrast || item?.resizeMax),
+		hasEdits = Boolean(selection || Object.values(adjustments).some(Boolean) || item?.resizeMax),
 		edits = {
 			crop: selection,
-			brightness: brightness,
-			contrast: contrast,
+			...adjustments,
 			max: item?.resizeMax || 0,
 			format: "image/png",
 		};
@@ -2472,8 +2878,8 @@ $applyCropBtn.addEventListener("click", async () => {
 
 			job.result = result;
 			job.crop = selection;
-			job.brightness = brightness;
-			job.contrast = contrast;
+
+			Object.assign(job, adjustments);
 
 			if (result === original) {
 				delete job.originalResult;
@@ -2489,9 +2895,9 @@ $applyCropBtn.addEventListener("click", async () => {
 			}
 
 			item.crop = selection;
-			item.brightness = brightness;
-			item.contrast = contrast;
 			item.processed = result;
+
+			Object.assign(item, adjustments);
 
 			renderReferenceImages();
 		}
@@ -2511,16 +2917,61 @@ $applyCropBtn.addEventListener("click", async () => {
 	}
 });
 
-[$cropBrightness, $cropContrast].forEach(input => input.addEventListener("input", () => {
-	updateCropAdjustments();
+$cropAdjustmentInputs.forEach(input => {
+	const label = input.labels[0],
+		heading = document.createElement("div"),
+		reset = document.createElement("button"),
+		name = label.querySelector("span").textContent;
 
-	cancelAnimationFrame(cropPreviewFrame);
+	heading.className = "crop-adjustment-heading";
+	reset.id = `${input.id}-reset`;
+	reset.type = "button";
+	reset.className = "crop-slider-reset";
+	reset.textContent = "Reset";
+	reset.title = `Reset ${name.toLowerCase()}`;
+	reset.disabled = Number(input.value) === Number(input.defaultValue);
+	reset.setAttribute("aria-label", reset.title);
 
-	cropPreviewFrame = requestAnimationFrame(renderCropPreview);
-}));
+	label.before(heading);
+	heading.append(label, reset);
+
+	reset.addEventListener("click", () => {
+		commitCropHistory();
+
+		input.value = input.defaultValue;
+
+		input.dispatchEvent(new Event("input", { bubbles: true }));
+		input.dispatchEvent(new Event("change", { bubbles: true }));
+	});
+
+	input.addEventListener("input", () => {
+		updateCropAdjustments();
+
+		$cropUndo.disabled = false;
+
+		cancelAnimationFrame(cropPreviewFrame);
+
+		cropPreviewFrame = requestAnimationFrame(renderCropPreview);
+	});
+	input.addEventListener("change", commitCropHistory);
+});
+
+document.querySelectorAll('input[type="range"]').forEach(input => {
+	input.addEventListener("wheel", stepRangeWithWheel, { passive: false });
+});
+
+$cropAspectMode.addEventListener("change", () => {
+	updateCropAspectRatio();
+	commitCropHistory();
+});
+
+$cropRatioWidth.addEventListener("input", updateCropAspectRatio);
+$cropRatioHeight.addEventListener("input", updateCropAspectRatio);
+$cropRatioWidth.addEventListener("change", commitCropHistory);
+$cropRatioHeight.addEventListener("change", commitCropHistory);
 
 $cropStage.addEventListener("pointerdown", event => {
-	if (!crop || event.target.closest(".crop-selection")) {
+	if (!crop || cropComparing || event.button !== 0 || $cropStage.classList.contains("crop-stage-readonly") || event.target.closest(".crop-selection")) {
 		return;
 	}
 
@@ -2528,8 +2979,12 @@ $cropStage.addEventListener("pointerdown", event => {
 		startX = clamp((event.clientX - bounds.left) / bounds.width, 0, 1),
 		startY = clamp((event.clientY - bounds.top) / bounds.height, 0, 1);
 
-	crop = { x: startX, y: startY, width: 0, height: 0 };
-	cropDrag = { type: "create", startX, startY };
+	cropDrag = {
+		type: "create",
+		startCrop: { x: startX, y: startY, width: 0, height: 0 },
+		pointerX: event.clientX,
+		pointerY: event.clientY
+	};
 
 	$cropStage.setPointerCapture(event.pointerId);
 
@@ -2537,7 +2992,7 @@ $cropStage.addEventListener("pointerdown", event => {
 });
 
 $cropSelection.addEventListener("pointerdown", event => {
-	if (!crop) {
+	if (!crop || cropComparing || event.button !== 0 || $cropStage.classList.contains("crop-stage-readonly")) {
 		return;
 	}
 
@@ -2548,7 +3003,9 @@ $cropSelection.addEventListener("pointerdown", event => {
 		handle: handle,
 		startCrop: { ...crop },
 		startX: event.clientX,
-		startY: event.clientY
+		startY: event.clientY,
+		pointerX: event.clientX,
+		pointerY: event.clientY
 	};
 
 	$cropStage.setPointerCapture(event.pointerId);
@@ -2556,28 +3013,29 @@ $cropSelection.addEventListener("pointerdown", event => {
 	event.stopPropagation();
 });
 
-$cropStage.addEventListener("pointermove", event => {
+function updateCropDrag(event) {
 	if (!cropDrag || !crop) {
 		return;
 	}
 
+	cropDrag.pointerX = event.clientX;
+	cropDrag.pointerY = event.clientY;
+
 	const bounds = $cropStage.getBoundingClientRect(),
 		x = clamp((event.clientX - bounds.left) / bounds.width, 0, 1),
 		y = clamp((event.clientY - bounds.top) / bounds.height, 0, 1),
-		minSize = 0.04;
+		ratio = event.shiftKey ? cropOriginalRatio / cropFrameRatio() : cropAspectRatio;
 
 	if (cropDrag.type === "create") {
-		const left = Math.min(cropDrag.startX, x),
-			top = Math.min(cropDrag.startY, y),
-			right = Math.max(cropDrag.startX, x),
-			bottom = Math.max(cropDrag.startY, y);
+		const start = cropDrag.startCrop;
 
-		crop = {
-			x: left,
-			y: top,
-			width: Math.min(1 - left, Math.max(minSize, right - left)),
-			height: Math.min(1 - top, Math.max(minSize, bottom - top)),
-		};
+		if (x === start.x && y === start.y) {
+			return;
+		}
+
+		const handle = `${y < start.y || start.y === 1 ? "n" : "s"}${x < start.x || start.x === 1 ? "w" : "e"}`;
+
+		crop = resizeCrop(start, handle, x, y, ratio);
 	} else if (cropDrag.type === "move") {
 		const start = cropDrag.startCrop,
 			dx = (event.clientX - cropDrag.startX) / bounds.width,
@@ -2586,25 +3044,38 @@ $cropStage.addEventListener("pointermove", event => {
 		crop.x = clamp(start.x + dx, 0, 1 - start.width);
 		crop.y = clamp(start.y + dy, 0, 1 - start.height);
 	} else {
-		const start = cropDrag.startCrop,
-			handle = cropDrag.handle,
-			left = handle.includes("w") ? Math.min(x, start.x + start.width - minSize) : start.x,
-			top = handle.includes("n") ? Math.min(y, start.y + start.height - minSize) : start.y,
-			right = handle.includes("e") ? Math.max(x, start.x + minSize) : start.x + start.width,
-			bottom = handle.includes("s") ? Math.max(y, start.y + minSize) : start.y + start.height;
-
-		crop = { x: left, y: top, width: right - left, height: bottom - top };
+		crop = resizeCrop(cropDrag.startCrop, cropDrag.handle, x, y, ratio);
 	}
 
 	renderCropSelection();
-});
+}
+
+function updateCropShift(event) {
+	if (event.key !== "Shift" || event.repeat || !cropDrag) {
+		return;
+	}
+
+	updateCropDrag({
+		clientX: cropDrag.pointerX,
+		clientY: cropDrag.pointerY,
+		shiftKey: event.type === "keydown"
+	});
+}
+
+$cropStage.addEventListener("pointermove", updateCropDrag);
+$cropModal.addEventListener("keydown", updateCropShift);
+$cropModal.addEventListener("keyup", updateCropShift);
 
 $cropStage.addEventListener("pointerup", () => {
 	cropDrag = null;
+
+	commitCropHistory();
 });
 
 $cropStage.addEventListener("pointercancel", () => {
 	cropDrag = null;
+
+	commitCropHistory();
 });
 
 $comparisonRange.addEventListener("input", updateComparisonPosition);

@@ -208,38 +208,160 @@
 			</div>
 		</div>
 
-		<div id="crop-modal" class="modal">
+		<div id="crop-modal" class="modal" role="dialog" aria-modal="true" aria-labelledby="crop-title">
 			<div class="background"></div>
 
 			<div class="content crop-modal-content">
 				<div class="crop-toolbar">
 					<div id="crop-title" class="crop-title">Edit Image</div>
-					<button id="close-crop-modal" class="close-btn" title="Close crop editor">&times;</button>
+					<div class="crop-history" aria-label="Edit history">
+						<button id="crop-undo" class="modal-btn secondary" title="Undo (Ctrl/Cmd+Z), up to 20 steps" disabled>Undo</button>
+						<button id="crop-redo" class="modal-btn secondary" title="Redo (Ctrl/Cmd+Shift+Z)" disabled>Redo</button>
+					</div>
+					<button id="close-crop-modal" class="close-btn" aria-label="Close image editor" title="Close image editor">&times;</button>
 				</div>
 
-				<div id="crop-stage" class="crop-stage">
-					<canvas id="crop-image" aria-label="Image edit preview"></canvas>
-					<div id="crop-selection" class="crop-selection">
-						<span class="crop-handle crop-handle-nw" data-handle="nw"></span>
-						<span class="crop-handle crop-handle-n" data-handle="n"></span>
-						<span class="crop-handle crop-handle-ne" data-handle="ne"></span>
-						<span class="crop-handle crop-handle-e" data-handle="e"></span>
-						<span class="crop-handle crop-handle-se" data-handle="se"></span>
-						<span class="crop-handle crop-handle-s" data-handle="s"></span>
-						<span class="crop-handle crop-handle-sw" data-handle="sw"></span>
-						<span class="crop-handle crop-handle-w" data-handle="w"></span>
+				<div class="crop-workspace">
+					<div class="crop-preview">
+						<div id="crop-stage" class="crop-stage">
+							<span id="crop-original-label" class="crop-original-label" hidden>Original</span>
+							<canvas id="crop-image" aria-label="Image edit preview"></canvas>
+							<div id="crop-selection" class="crop-selection">
+								<span class="crop-handle crop-handle-nw" data-handle="nw"></span>
+								<span class="crop-handle crop-handle-n" data-handle="n"></span>
+								<span class="crop-handle crop-handle-ne" data-handle="ne"></span>
+								<span class="crop-handle crop-handle-e" data-handle="e"></span>
+								<span class="crop-handle crop-handle-se" data-handle="se"></span>
+								<span class="crop-handle crop-handle-s" data-handle="s"></span>
+								<span class="crop-handle crop-handle-sw" data-handle="sw"></span>
+								<span class="crop-handle crop-handle-w" data-handle="w"></span>
+							</div>
+						</div>
+					</div>
+
+					<div class="crop-settings">
+						<div class="crop-tabs" role="tablist" aria-label="Image editing tools">
+							<button id="crop-tab-crop" class="crop-tab" role="tab" aria-selected="true" aria-controls="crop-panel-crop">Crop</button>
+							<button id="crop-tab-light" class="crop-tab" role="tab" aria-selected="false" aria-controls="crop-panel-light" tabindex="-1">Light</button>
+							<button id="crop-tab-color" class="crop-tab" role="tab" aria-selected="false" aria-controls="crop-panel-color" tabindex="-1">Color</button>
+						</div>
+
+						<div id="crop-panel-crop" class="crop-panel" role="tabpanel" aria-labelledby="crop-tab-crop" tabindex="0">
+							<h3 class="crop-section-title">Frame your image</h3>
+							<p class="crop-hint">Drag the edges or corners to crop. Drag inside to move. Hold Shift while drawing or resizing to use the original aspect ratio.</p>
+							<div class="crop-aspect">
+								<label for="crop-aspect-mode">Aspect ratio</label>
+								<select id="crop-aspect-mode">
+									<option value="free">Free</option>
+									<option value="original">Original</option>
+									<option value="1:1">1:1 - Square</option>
+									<option value="4:3">4:3 - Landscape</option>
+									<option value="3:2">3:2 - Photo</option>
+									<option value="16:9">16:9 - Wide</option>
+									<option value="3:4">3:4 - Portrait</option>
+									<option value="2:3">2:3 - Photo portrait</option>
+									<option value="4:5">4:5 - Portrait</option>
+									<option value="9:16">9:16 - Tall</option>
+									<option value="custom">Custom</option>
+								</select>
+								<div id="crop-ratio-fields" class="crop-ratio-fields" hidden>
+									<label for="crop-ratio-width">Width<input id="crop-ratio-width" type="number" min="0.01" max="10000" step="any" value="1" required aria-describedby="crop-ratio-error" /></label>
+									<span aria-hidden="true">:</span>
+									<label for="crop-ratio-height">Height<input id="crop-ratio-height" type="number" min="0.01" max="10000" step="any" value="1" required aria-describedby="crop-ratio-error" /></label>
+								</div>
+								<p id="crop-ratio-error" class="crop-ratio-error" role="status" hidden>Enter a width and height between 0.01 and 10000.</p>
+							</div>
+							<button id="clear-crop-btn" class="modal-btn secondary">Use full image</button>
+							<h3 class="crop-section-title crop-transform-title">Orientation</h3>
+							<div class="crop-transform-buttons">
+								<button class="modal-btn secondary" data-crop-transform="left" aria-label="Rotate left 90 degrees" title="Rotate left 90 degrees">
+									<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" focusable="false">
+										<path d="M16,4h-.59l.3-.29a1,1,0,1,0-1.42-1.42l-2,2a1,1,0,0,0,0,1.42l2,2a1,1,0,0,0,1.42,0,1,1,0,0,0,0-1.42L15.41,6H16a3,3,0,0,1,3,3v2a1,1,0,0,0,2,0V9A5,5,0,0,0,16,4Zm0,14H15V11a1,1,0,0,0-1-1H7V9A1,1,0,0,0,5,9v1H4a1,1,0,0,0,0,2H5v7a1,1,0,0,0,1,1h7v1a1,1,0,0,0,2,0V20h1a1,1,0,0,0,0-2Zm-3,0H7V12h6Z" />
+									</svg>
+								</button>
+								<button class="modal-btn secondary" data-crop-transform="right" aria-label="Rotate right 90 degrees" title="Rotate right 90 degrees">
+									<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" focusable="false">
+										<path transform="translate(24 0) scale(-1 1)" d="M16,4h-.59l.3-.29a1,1,0,1,0-1.42-1.42l-2,2a1,1,0,0,0,0,1.42l2,2a1,1,0,0,0,1.42,0,1,1,0,0,0,0-1.42L15.41,6H16a3,3,0,0,1,3,3v2a1,1,0,0,0,2,0V9A5,5,0,0,0,16,4Zm0,14H15V11a1,1,0,0,0-1-1H7V9A1,1,0,0,0,5,9v1H4a1,1,0,0,0,0,2H5v7a1,1,0,0,0,1,1h7v1a1,1,0,0,0,2,0V20h1a1,1,0,0,0,0-2Zm-3,0H7V12h6Z" />
+									</svg>
+								</button>
+								<button class="modal-btn secondary" data-crop-transform="flipX" aria-label="Flip horizontal" title="Flip horizontal" aria-pressed="false">
+									<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" focusable="false">
+										<path d="M4.94,12.24A1,1,0,0,0,3.73,13l-.49,1.94A1,1,0,0,0,4,16.12a1,1,0,0,0,1.21-.73l.49-1.94A1,1,0,0,0,4.94,12.24Zm17,7.52-4-16A1,1,0,0,0,17,3H14a1,1,0,0,0-1,1V20a1,1,0,0,0,1,1h7a1,1,0,0,0,.79-.38A1,1,0,0,0,22,19.76ZM15,19V5h1.22l3.5,14ZM6.4,6.42a1,1,0,0,0-1.22.73L4.7,9.09a1,1,0,0,0,.73,1.21l.24,0a1,1,0,0,0,1-.76l.48-1.94A1,1,0,0,0,6.4,6.42ZM7.51,5h2a1,1,0,0,0,0-2h-2a1,1,0,0,0,0,2ZM4.24,19a1,1,0,0,0-2-.24l-.24,1a1,1,0,0,0,.18.86A1,1,0,0,0,3,21H4a1,1,0,0,0,.24-2ZM10,6.51a1,1,0,0,0-1,1v2a1,1,0,0,0,2,0v-2A1,1,0,0,0,10,6.51Zm0,6a1,1,0,0,0-1,1v2a1,1,0,0,0,2,0v-2A1,1,0,0,0,10,12.51Zm0,6a1,1,0,0,0-.86.49H8a1,1,0,0,0,0,2h2a1,1,0,0,0,1-1v-.49A1,1,0,0,0,10,18.51Z" />
+									</svg>
+								</button>
+								<button class="modal-btn secondary" data-crop-transform="flipY" aria-label="Flip vertical" title="Flip vertical" aria-pressed="false">
+									<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" focusable="false">
+									<path d="M13.21,5.7a1,1,0,0,0,.24,0l1.94-.49A1,1,0,0,0,16.12,4a1,1,0,0,0-1.21-.73L13,3.73a1,1,0,0,0,.24,2ZM9.51,9h-2a1,1,0,1,0,0,2h2a1,1,0,0,0,0-2Zm4,0a1,1,0,1,0,0,2h2a1,1,0,0,0,0-2ZM7.39,7.15l.24,0,1.94-.48A1,1,0,0,0,9.09,4.7l-1.94.48a1,1,0,0,0,.24,2ZM4,10.51a1,1,0,0,0,1-1v-2a1,1,0,0,0-2,0v2A1,1,0,0,0,4,10.51Zm16.62-8.3A1,1,0,0,0,19.76,2l-1,.24a1,1,0,0,0-.73,1.21,1,1,0,0,0,1,.76A1,1,0,0,0,21,4V3A1,1,0,0,0,20.62,2.21ZM20,7a1,1,0,0,0-1,1V9.14A1,1,0,0,0,19.51,11H20a1,1,0,0,0,1-1V8A1,1,0,0,0,20,7Zm0,6H4a1,1,0,0,0-1,1v3a1,1,0,0,0,.76,1l16,4A1,1,0,0,0,20,22a1,1,0,0,0,1-1V14A1,1,0,0,0,20,13Zm-1,6.72L5,16.22V15H19Z" />
+									</svg>
+								</button>
+							</div>
+							<div class="crop-adjustments">
+								<div class="crop-adjustment">
+									<label for="crop-straighten"><span>Straighten</span><output id="crop-straighten-value" for="crop-straighten">0</output></label>
+									<input id="crop-straighten" type="range" min="-45" max="45" step="0.1" value="0" aria-describedby="crop-straighten-hint" />
+									<p id="crop-straighten-hint" class="crop-hint">Degrees. Edges are trimmed to keep the frame filled.</p>
+								</div>
+							</div>
+							<button class="modal-btn secondary crop-reset-tab" data-reset-tab="crop">Reset crop &amp; orientation</button>
+						</div>
+
+						<div id="crop-panel-light" class="crop-panel" role="tabpanel" aria-labelledby="crop-tab-light" tabindex="0" hidden>
+							<h3 class="crop-section-title">Light &amp; tone</h3>
+							<div class="crop-adjustments">
+								<div class="crop-adjustment">
+									<label for="crop-exposure"><span>Exposure (EV)</span><output id="crop-exposure-value" for="crop-exposure">0</output></label>
+									<input id="crop-exposure" type="range" min="-3" max="3" step="0.1" value="0" />
+								</div>
+								<div class="crop-adjustment">
+									<label for="crop-brightness"><span>Brightness</span><output id="crop-brightness-value" for="crop-brightness">0</output></label>
+									<input id="crop-brightness" type="range" min="-100" max="100" value="0" />
+								</div>
+								<div class="crop-adjustment">
+									<label for="crop-contrast"><span>Contrast</span><output id="crop-contrast-value" for="crop-contrast">0</output></label>
+									<input id="crop-contrast" type="range" min="-100" max="100" value="0" />
+								</div>
+								<div class="crop-adjustment">
+									<label for="crop-highlights"><span>Highlights</span><output id="crop-highlights-value" for="crop-highlights">0</output></label>
+									<input id="crop-highlights" type="range" min="-100" max="100" value="0" />
+								</div>
+								<div class="crop-adjustment">
+									<label for="crop-shadows"><span>Shadows</span><output id="crop-shadows-value" for="crop-shadows">0</output></label>
+									<input id="crop-shadows" type="range" min="-100" max="100" value="0" />
+								</div>
+							</div>
+							<button class="modal-btn secondary crop-reset-tab" data-reset-tab="light">Reset light</button>
+						</div>
+
+						<div id="crop-panel-color" class="crop-panel" role="tabpanel" aria-labelledby="crop-tab-color" tabindex="0" hidden>
+							<h3 class="crop-section-title">Color balance</h3>
+							<div class="crop-adjustments">
+								<div class="crop-adjustment crop-temperature">
+									<label for="crop-temperature"><span>Temperature</span><output id="crop-temperature-value" for="crop-temperature">0</output></label>
+									<input id="crop-temperature" type="range" min="-100" max="100" value="0" aria-describedby="crop-temperature-hint" />
+									<div id="crop-temperature-hint" class="crop-range-hint"><span>Cool</span><span>Warm</span></div>
+								</div>
+								<div class="crop-adjustment crop-tint">
+									<label for="crop-tint"><span>Tint</span><output id="crop-tint-value" for="crop-tint">0</output></label>
+									<input id="crop-tint" type="range" min="-100" max="100" value="0" aria-describedby="crop-tint-hint" />
+									<div id="crop-tint-hint" class="crop-range-hint"><span>Green</span><span>Magenta</span></div>
+								</div>
+								<div class="crop-adjustment">
+									<label for="crop-saturation"><span>Saturation</span><output id="crop-saturation-value" for="crop-saturation">0</output></label>
+									<input id="crop-saturation" type="range" min="-100" max="100" value="0" />
+								</div>
+								<div class="crop-adjustment">
+									<label for="crop-vibrance"><span>Vibrance</span><output id="crop-vibrance-value" for="crop-vibrance">0</output></label>
+									<input id="crop-vibrance" type="range" min="-100" max="100" value="0" />
+								</div>
+							</div>
+							<button class="modal-btn secondary crop-reset-tab" data-reset-tab="color">Reset color</button>
+						</div>
 					</div>
 				</div>
 
-				<div class="crop-adjustments">
-					<label for="crop-brightness"><span>Brightness</span><output id="crop-brightness-value">0</output></label>
-					<input id="crop-brightness" type="range" min="-100" max="100" value="0" />
-					<label for="crop-contrast"><span>Contrast</span><output id="crop-contrast-value">0</output></label>
-					<input id="crop-contrast" type="range" min="-100" max="100" value="0" />
-				</div>
-
 				<div class="crop-actions">
-					<button id="reset-crop-btn" class="modal-btn secondary">Reset</button>
+					<button id="reset-crop-btn" class="modal-btn secondary">Reset all</button>
+					<button id="crop-compare" class="modal-btn secondary" aria-pressed="false" title="Hold to view the original image (or hold Space on this button)">Hold to compare</button>
 					<button id="apply-crop-btn" class="modal-btn primary">Apply Changes</button>
 				</div>
 			</div>

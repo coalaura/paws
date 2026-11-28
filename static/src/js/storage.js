@@ -1,6 +1,7 @@
 import Dexie from "dexie";
 
 import { processBlob } from "./image-processing.js";
+import { imageAdjustments, hasImageAdjustments } from "./image-transform.js";
 
 const DatabaseName = "paws",
 	AssetSchemaVersion = 2,
@@ -338,7 +339,7 @@ export async function deriveAsset(id, options = {}, signal) {
 
 		signal?.throwIfAborted();
 
-		const noEdits = !options.crop && !options.brightness && !options.contrast,
+		const noEdits = !options.crop && !hasImageAdjustments(options),
 			fitsSize = !options.max || Math.max(info.width, info.height) <= options.max,
 			matchesFormat = !options.format || options.format === info.type;
 
@@ -349,7 +350,7 @@ export async function deriveAsset(id, options = {}, signal) {
 		const crop = options.crop,
 			format = options.format || info.type,
 			rectangle = crop ? [crop.x, crop.y, crop.width, crop.height] : null,
-			key = JSON.stringify([id, rectangle, options.brightness || 0, options.contrast || 0, options.max || 0, format]);
+			key = JSON.stringify([id, rectangle, imageAdjustments(options), options.max || 0, format]);
 
 		return await shareDerivative(key, async sharedSignal => {
 			const existing = await database.assetInfo.where("derivativeKey").equals(key).first();
