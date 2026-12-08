@@ -1,9 +1,26 @@
 package main
 
-// OpenRouter Image API rates, verified 2026-11-15. Live endpoint rates take precedence.
+// OpenRouter Image API rates, verified 2026-12-08. Live endpoint rates take precedence.
 // https://openrouter.ai/api/v1/images/models/{model}/endpoints
 // Keep tier and reference charges together so offline estimates use the same billing rules.
 var imageModelPriceLines = map[string][]ImagePriceLine{
+	"black-forest-labs/flux-3-1-image": {
+		{Billable: "output_image", Unit: "image", CostUSD: new(0.0075), Variant: "low_1k"},
+		{Billable: "output_image", Unit: "image", CostUSD: new(0.012), Variant: "low_1.5k"},
+		{Billable: "output_image", Unit: "image", CostUSD: new(0.02), Variant: "low_2k"},
+		{Billable: "output_image", Unit: "image", CostUSD: new(0.033), Variant: "low_2.5k"},
+		{Billable: "output_image", Unit: "image", CostUSD: new(0.0445), Variant: "low_3.5k"},
+		{Billable: "output_image", Unit: "image", CostUSD: new(0.055), Variant: "low_4k"},
+		{Billable: "output_image", Unit: "image", CostUSD: new(0.015), Variant: "high_1k"},
+		{Billable: "output_image", Unit: "image", CostUSD: new(0.021), Variant: "high_1.5k"},
+		{Billable: "output_image", Unit: "image", CostUSD: new(0.03), Variant: "high_2k"},
+		{Billable: "output_image", Unit: "image", CostUSD: new(0.065), Variant: "high_2.5k"},
+		{Billable: "output_image", Unit: "image", CostUSD: new(0.1015), Variant: "high_3.5k"},
+		{Billable: "output_image", Unit: "image", CostUSD: new(0.14), Variant: "high_4k"},
+	},
+	"recraft/recraft-v2": {
+		{Billable: "output_image", Unit: "image", CostUSD: new(0.022)},
+	},
 	"recraft/recraft-v4.1-flash-v2": {
 		{Billable: "output_image", Unit: "image", CostUSD: new(0.007)},
 	},

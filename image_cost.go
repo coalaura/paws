@@ -44,6 +44,8 @@ var (
 )
 
 func estimateModelCost(request EstimateRequest, model *Model) EstimateResponse {
+	request.Quality = model.resolveQuality(request.Quality)
+
 	quantities := estimateImageQuantities(request)
 	result := EstimateResponse{Source: "unavailable"}
 
@@ -389,6 +391,10 @@ func resolutionEdge(resolution string) int {
 		return 1536
 	case "2K":
 		return 2048
+	case "2.5K":
+		return 2560
+	case "3.5K":
+		return 3584
 	case "4K":
 		return 4096
 	default:

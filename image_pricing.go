@@ -262,7 +262,7 @@ func imagePriceVariant(request EstimateRequest, variant string) int {
 	}
 
 	for part := range strings.SplitSeq(variant, "_") {
-		if !slices.Contains([]string{"512", "768", "1k", "1.5k", "2k", "4k", "low", "medium", "high", "xhigh", "max"}, part) {
+		if !slices.Contains([]string{"512", "768", "1k", "1.5k", "2k", "2.5k", "3.5k", "4k", "low", "medium", "high", "xhigh", "max"}, part) {
 			return -2
 		}
 	}

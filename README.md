@@ -31,7 +31,7 @@ paws is a private, self-hosted web interface for generating images via AI models
 
 ### Cost Estimates
 
-The estimate uses OpenRouter's per-provider image pricing, refreshed with the model catalog. It accounts for resolution and quality tiers, prompt/system text, reference images, request fees, and model-specific token or megapixel billing. New models with per-image prices are supported automatically. Dropdown badges use a square image, medium/auto quality, and the minimum required references.
+The estimate uses OpenRouter's per-provider image pricing, refreshed with the model catalog. It accounts for resolution and quality tiers, prompt/system text, reference images, request fees, and model-specific token or megapixel billing. New models with per-image prices are supported automatically. Dropdown badges use a square image, medium/auto quality (or the first supported quality when auto is unavailable), and the minimum required references.
 
 Hover over the estimate for assumptions. Provider differences appear as a price range. Automatic dimensions/quality, text tokenization, reference processing, and dynamic processing charges remain estimates; the usage returned after generation is the actual cost. If a refresh fails, paws retains previous rates or labels its built-in fallback. Missing pricing is shown as unavailable, not free.
 

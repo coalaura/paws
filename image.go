@@ -80,7 +80,7 @@ func (r *ChatRequest) Parse() (*openingrouter.ImageGenerationRequest, error) {
 		}
 	}
 
-	quality := openingrouter.ImageQuality(r.Image.Quality)
+	quality := openingrouter.ImageQuality(model.resolveQuality(r.Image.Quality))
 
 	if len(model.Options.Qualities) > 0 {
 		request.Quality = quality

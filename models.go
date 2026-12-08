@@ -39,6 +39,19 @@ var (
 	ModelList []*Model
 )
 
+func (m *Model) resolveQuality(quality string) string {
+	if quality != "" && quality != "auto" {
+		return quality
+	}
+
+	// Use an explicit supported quality so generation and estimates agree.
+	if len(m.Options.Qualities) > 0 && !slices.Contains(m.Options.Qualities, "auto") {
+		return m.Options.Qualities[0]
+	}
+
+	return "auto"
+}
+
 func GetModel(name string) *Model {
 	modelMx.RLock()
 	defer modelMx.RUnlock()
