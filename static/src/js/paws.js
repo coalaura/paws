@@ -13,7 +13,7 @@ import retrySvg from "../css/icons/retry.svg?raw";
 
 import { dropdown } from "./dropdown.js";
 import { Gallery } from "./gallery.js";
-import { editTemplate, loadTemplate } from "./templates.js";
+import { editTemplate } from "./templates.js";
 import { bindImage, bindResponsiveImage, releaseImage, releaseImages, acquireImage, imageDataURL } from "./image-assets.js";
 import { stream } from "./image-stream.js";
 import { errorMessage, requestJSON } from "./request.js";
@@ -136,6 +136,9 @@ const executions = new Map(),
 	referenceSizeCache = new WeakMap();
 
 let referenceImages = load("referenceImages", []),
+	referenceImports = Promise.resolve(),
+	uploadTarget = null,
+	modelsReady = false,
 	modelsData = [],
 	usageSeq = 0,
 	currentUsageType = load("usageType", "daily"),
@@ -332,37 +335,6 @@ document.addEventListener("click", event => {
 });
 
 $grid.parentElement.addEventListener("scroll", closeJobMenus);
-
-async function addReferenceImage(source, clearError = true) {
-	if (clearError) {
-		$referenceError.textContent = "";
-	}
-
-	if (referenceImages.length >= MaxImages) {
-		$referenceError.textContent = `You can use up to ${MaxImages} reference images. Remove one to add another.`;
-
-		return;
-	}
-
-	let id;
-
-	try {
-		id = await importAsset(source);
-	} catch (error) {
-		$referenceError.textContent = `Could not add reference image: ${errorMessage(error)}`;
-
-		return;
-	}
-
-	if (referenceImages.length < MaxImages) {
-		referenceImages.push({
-			original: id,
-			processed: id
-		});
-
-		renderReferenceImages();
-	}
-}
 
 async function openResizeModal(item, trigger) {
 	closeResizeModal();
@@ -1035,6 +1007,12 @@ function updateResolutionEstimate() {
 		return;
 	}
 
+	if (referenceImages.some(item => item.replace)) {
+		setCostEstimate($costSpan, "idle", "waiting for images");
+
+		return;
+	}
+
 	if (!$model.value) {
 		setCostEstimate($costSpan, "idle", "select a model");
 
@@ -1170,6 +1148,10 @@ function setComposerPane(pane, persist = true) {
 	}
 }
 
+function updateGenerateButton() {
+	$generateBtn.disabled = !modelsReady || referenceImages.some(item => item.replace);
+}
+
 function renderReferenceImages() {
 	releaseImages($refImagesContainer);
 
@@ -1179,12 +1161,58 @@ function renderReferenceImages() {
 		const wrapper = document.createElement("div");
 
 		wrapper.className = "ref-img-wrapper";
+		wrapper.__refItem = item;
 
 		const img = document.createElement("img");
 
 		bindResponsiveImage(img, item.processed || item.original);
 
 		wrapper.appendChild(img);
+
+		const rmBtn = document.createElement("button");
+
+		rmBtn.className = "rm-ref-btn";
+		rmBtn.textContent = "\u00d7";
+		rmBtn.title = item.replace ? "Remove replacement slot" : "Remove image";
+		rmBtn.setAttribute("aria-label", `Remove reference ${index + 1}`);
+
+		rmBtn.addEventListener("click", () => {
+			if (cropItem === item) {
+				closeCropModal();
+			}
+
+			if (resizeState?.item === item) {
+				closeResizeModal();
+			}
+
+			referenceImages.splice(index, 1);
+			$referenceError.textContent = "";
+
+			renderReferenceImages();
+		});
+
+		$refImagesContainer.insertBefore(wrapper, $addRefBtn);
+
+		if (item.replace) {
+			const replace = document.createElement("button"),
+				label = document.createElement("span");
+
+			img.draggable = false;
+			img.alt = "";
+			wrapper.classList.add("ref-placeholder");
+			replace.className = "replace-ref-btn";
+			replace.title = `Replace reference ${index + 1}`;
+			replace.setAttribute("aria-label", replace.title);
+			label.textContent = `Replace #${index + 1}`;
+
+			replace.append(label);
+
+			replace.addEventListener("click", () => chooseReferenceFiles(item));
+
+			wrapper.append(replace, rmBtn);
+
+			return;
+		}
 
 		const actions = document.createElement("div"),
 			editBtn = document.createElement("button"),
@@ -1230,33 +1258,9 @@ function renderReferenceImages() {
 		});
 
 		actions.append(editBtn, downloadBtn);
-		wrapper.append(actions, resizeBtn);
-
-		const rmBtn = document.createElement("button");
-
-		rmBtn.className = "rm-ref-btn";
-		rmBtn.innerHTML = "&times;";
-		rmBtn.title = "Remove image";
-
-		rmBtn.addEventListener("click", () => {
-			if (cropItem === item) {
-				closeCropModal();
-			}
-
-			if (resizeState?.item === item) {
-				closeResizeModal();
-			}
-
-			referenceImages.splice(index, 1);
-			$referenceError.textContent = "";
-
-			renderReferenceImages();
-		});
-
-		wrapper.appendChild(rmBtn);
+		wrapper.append(actions, resizeBtn, rmBtn);
 
 		wrapper.draggable = true;
-		wrapper.__refItem = item;
 
 		wrapper.addEventListener("dragstart", event => {
 			startAssetDrag(event, item.processed || item.original);
@@ -1313,13 +1317,15 @@ function renderReferenceImages() {
 				wrapper.before(draggingNode);
 			}
 		});
-
-		$refImagesContainer.insertBefore(wrapper, $addRefBtn);
 	});
 
+	const next = referenceImages.findIndex(item => item.replace),
+		hint = document.getElementById("reference-hint");
+
+	hint.textContent = next < 0 ? "" : `Paste or drop to fill #${next + 1} next, or click a marked image.`;
 	$refCount.textContent = `(${referenceImages.length}/${MaxImages})`;
 
-	const canAdd = referenceImages.length < MaxImages;
+	const canAdd = next < 0 && referenceImages.length < MaxImages;
 
 	$addRefBtn.classList.toggle("hidden", !canAdd);
 
@@ -1329,23 +1335,73 @@ function renderReferenceImages() {
 
 	store("referenceImages", referenceImages);
 
+	updateGenerateButton();
 	updateResolutionEstimate();
 }
 
-async function handleFiles(files) {
+function addReferenceImages(sources, target = null) {
+	// Serialize batches so overlapping pastes and drops fill slots in input order.
+	const draft = referenceImages;
+
+	referenceImports = referenceImports.then(() => importReferences(draft, sources, target)).catch(error => {
+		if (draft === referenceImages) {
+			$referenceError.textContent = errorMessage(error);
+		}
+	});
+
+	return referenceImports;
+}
+
+async function importReferences(draft, sources, target) {
+	if (draft !== referenceImages) {
+		return;
+	}
+
 	$referenceError.textContent = "";
 
-	for (const file of files) {
-		if (!file.type.startsWith("image/")) {
+	for (const source of sources) {
+		if (typeof source !== "string" && !source.type.startsWith("image/")) {
 			$referenceError.textContent = "Only image files can be used as references.";
 
 			continue;
 		}
 
-		await addReferenceImage(file, false);
-	}
+		const slot = target && draft.includes(target) ? target : draft.find(item => item.replace);
 
-	renderReferenceImages();
+		if (!slot && draft.length >= MaxImages) {
+			$referenceError.textContent = `You can use up to ${MaxImages} reference images. Remove one to add another.`;
+
+			return;
+		}
+
+		let id;
+
+		try {
+			id = await importAsset(source);
+		} catch (error) {
+			if (draft !== referenceImages) {
+				return;
+			}
+
+			$referenceError.textContent = `Could not add reference image: ${errorMessage(error)}`;
+
+			continue;
+		}
+
+		if (draft !== referenceImages) {
+			return;
+		}
+
+		const index = slot ? draft.indexOf(slot) : draft.length;
+
+		if (index >= 0) {
+			draft[index] = { original: id, processed: id };
+
+			renderReferenceImages();
+		}
+
+		target = null;
+	}
 }
 
 async function useAsReference(job) {
@@ -1353,10 +1409,10 @@ async function useAsReference(job) {
 		return;
 	}
 
-	await addReferenceImage(job.result);
+	await addReferenceImages([job.result]);
 }
 
-function loadSettings(job, images = job.payload?.images) {
+function loadSettings(job) {
 	if (!job.payload) {
 		return;
 	}
@@ -1424,20 +1480,29 @@ function loadSettings(job, images = job.payload?.images) {
 		store("prompt", payload.prompt);
 	}
 
+	if (job.referenceResolution !== undefined) {
+		$maxRefResolution.value = String(job.referenceResolution);
+		store("maxRefResolution", $maxRefResolution.value);
+	}
+
 	updateAvailableOptions();
 
 	$referenceError.textContent = "";
 
-	referenceImages = [];
+	referenceImports = Promise.resolve();
 
-	if (images?.length) {
-		const imagesToAdd = images.slice(0, MaxImages);
+	referenceImages = (payload.images || []).slice(0, MaxImages).map((id, index) => {
+		if (job.templateSlots?.includes(index)) {
+			return { original: id, replace: true };
+		}
 
-		referenceImages.push(...imagesToAdd.map(img => ({ original: img, processed: img })));
-	}
+		return { original: id, processed: id };
+	});
 
 	renderReferenceImages();
 	syncPresetSelection(true);
+
+	$refImagesContainer.querySelector(".replace-ref-btn")?.focus();
 }
 
 function createJobDOM(job) {
@@ -2004,12 +2069,7 @@ function setupJobUI(ui, job) {
 
 	ui.loadSettingsItem.addEventListener("click", () => {
 		closeJobMenus();
-
-		if (job.templateSlots?.length) {
-			loadTemplate(job, jobs, referenceImages, images => loadSettings(job, images));
-		} else {
-			loadSettings(job);
-		}
+		loadSettings(job);
 	});
 
 	ui.copyPromptItem.addEventListener("click", async () => {
@@ -2223,7 +2283,10 @@ async function fetchUsage() {
 }
 
 async function loadData() {
-	$generateBtn.disabled = true;
+	modelsReady = false;
+
+	updateGenerateButton();
+
 	$retryModels.hidden = true;
 	$modelError.textContent = "";
 
@@ -2321,7 +2384,9 @@ async function loadData() {
 
 		updateAvailableOptions();
 
-		$generateBtn.disabled = false;
+		modelsReady = true;
+
+		updateGenerateButton();
 
 		fetchUsage();
 	} catch (err) {
@@ -2411,12 +2476,21 @@ $password.addEventListener("input", () => {
 	$authentication.classList.remove("errored");
 });
 
-$addRefBtn.addEventListener("click", () => {
+function chooseReferenceFiles(target = null) {
+	uploadTarget = target;
 	$fileInput.click();
+}
+
+$addRefBtn.addEventListener("click", () => chooseReferenceFiles());
+
+$fileInput.addEventListener("cancel", () => {
+	uploadTarget = null;
 });
 
 $fileInput.addEventListener("change", event => {
-	handleFiles(event.target.files);
+	addReferenceImages([...event.target.files], uploadTarget);
+
+	uploadTarget = null;
 
 	$fileInput.value = "";
 });
@@ -2448,10 +2522,12 @@ function startAssetDrag(event, id) {
 	event.dataTransfer.setData("application/paws-asset", id);
 }
 
-function setPageDragOver(active) {
+function setPageDragOver(active, target = null) {
 	document.body.classList.toggle("drag-over", active);
 
 	$refImagesContainer.classList.toggle("drag-over", active);
+	$refImagesContainer.querySelector(".ref-placeholder.drag-over")?.classList.remove("drag-over");
+	target?.closest?.(".ref-placeholder")?.classList.add("drag-over");
 }
 
 function clearPageDragOver() {
@@ -2470,7 +2546,7 @@ document.addEventListener("dragenter", event => {
 
 	pageDragDepth++;
 
-	setPageDragOver(true);
+	setPageDragOver(true, event.target);
 });
 
 document.addEventListener("dragover", event => {
@@ -2511,7 +2587,8 @@ document.addEventListener("drop", async event => {
 		return;
 	}
 
-	const internal = event.dataTransfer?.getData("application/paws-asset");
+	const internal = event.dataTransfer?.getData("application/paws-asset"),
+		target = event.target.closest?.(".ref-placeholder")?.__refItem;
 
 	if (internal || draggedImageSource) {
 		event.preventDefault();
@@ -2525,7 +2602,7 @@ document.addEventListener("drop", async event => {
 		const release = retainAsset(id);
 
 		try {
-			await addReferenceImage(id);
+			await addReferenceImages([id], target);
 		} finally {
 			release();
 		}
@@ -2534,8 +2611,8 @@ document.addEventListener("drop", async event => {
 	}
 
 	const data = event.dataTransfer?.getData("text/plain"),
-		files = event.dataTransfer?.files,
-		hasImageFiles = files && [...files].some(file => file.type.startsWith("image/")),
+		files = [...(event.dataTransfer?.files || [])],
+		hasImageFiles = files.some(file => file.type.startsWith("image/")),
 		source = data?.startsWith("data:image") ? data : null;
 
 	if (!hasImageFiles && !source) {
@@ -2545,12 +2622,12 @@ document.addEventListener("drop", async event => {
 	event.preventDefault();
 
 	if (source) {
-		await addReferenceImage(source);
+		await addReferenceImages([source], target);
 
 		return;
 	}
 
-	await handleFiles(files);
+	await addReferenceImages(files, target);
 });
 
 document.addEventListener("dragend", () => {
@@ -2574,17 +2651,11 @@ window.addEventListener("beforeunload", event => {
 });
 
 document.addEventListener("paste", async event => {
-	const items = event.clipboardData?.items;
+	const imageFiles = [...(event.clipboardData?.files || [])].filter(file => file.type.startsWith("image/"));
 
-	if (!items) {
-		return;
-	}
-
-	const imageFiles = [];
-
-	for (const item of items) {
-		if (item.type.startsWith("image/")) {
-			const file = item.getAsFile();
+	if (!imageFiles.length) {
+		for (const item of event.clipboardData?.items || []) {
+			const file = item.type.startsWith("image/") && item.getAsFile();
 
 			if (file) {
 				imageFiles.push(file);
@@ -2595,7 +2666,7 @@ document.addEventListener("paste", async event => {
 	if (imageFiles.length > 0) {
 		event.preventDefault();
 
-		await handleFiles(imageFiles);
+		await addReferenceImages(imageFiles, event.target.closest?.(".ref-placeholder")?.__refItem);
 	}
 });
 
@@ -2818,7 +2889,7 @@ $resizeForm.addEventListener("submit", async event => {
 		closeResizeModal();
 		renderReferenceImages();
 
-		$refImagesContainer.querySelectorAll(".resize-ref-btn")[referenceImages.indexOf(item)]?.focus();
+		$refImagesContainer.querySelectorAll(".ref-img-wrapper")[referenceImages.indexOf(item)]?.querySelector(".resize-ref-btn")?.focus();
 	} catch (error) {
 		if (resizeState === state && error.name !== "AbortError") {
 			$resizeError.textContent = "Could not resize the image. Please try again.";
