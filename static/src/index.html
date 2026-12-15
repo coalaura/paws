@@ -168,6 +168,57 @@
 			<div id="grid"></div>
 		</div>
 
+		<template id="template-icon">
+			<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true">
+				<rect x="3" y="3" width="18" height="18" rx="2" />
+				<path d="M3 9h18M10 9v12" />
+			</svg>
+		</template>
+
+		<template id="template-dialog">
+			<dialog class="template-dialog" aria-labelledby="template-title" aria-describedby="template-description">
+				<header class="template-heading">
+					<h2 id="template-title"></h2>
+					<span class="template-progress" aria-live="polite"></span>
+				</header>
+				<p id="template-description" aria-live="polite"></p>
+				<div class="template-slots" role="group" aria-label="Reference images"></div>
+				<div class="template-picker">
+					<div class="template-sources" role="group" aria-label="Image source">
+						<button aria-controls="template-library" aria-pressed="true">
+							<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2" /><circle cx="9" cy="9" r="2" /><path d="m21 15-5-5L5 21" /></svg>
+							Library
+						</button>
+						<button aria-controls="template-uploads" aria-pressed="false">
+							<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V3m-6 6 6-6 6 6M4 15v5h16v-5" /></svg>
+							Upload
+						</button>
+					</div>
+					<div id="template-library">
+						<div class="template-filters" role="group" aria-label="Library images">
+							<button data-source="generated">Generated <span></span></button>
+							<button data-source="references">References <span></span></button>
+						</div>
+						<div class="template-options" role="group" aria-label="Library images"></div>
+					</div>
+					<div id="template-uploads" hidden>
+						<button class="template-dropzone">
+							<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 17a5 5 0 0 1 1-9 7 7 0 0 1 14 1 4 4 0 0 1 1 8M12 22V10m-5 5 5-5 5 5" /></svg>
+							<strong>Drop an image here</strong>
+							<span><b>Browse files</b> or paste an image with <kbd>Ctrl</kbd> + <kbd>V</kbd></span>
+						</button>
+						<input type="file" accept="image/*" multiple hidden />
+					</div>
+					<div class="inline-error" role="alert"></div>
+				</div>
+				<div class="template-actions">
+					<button class="modal-btn secondary template-remove">Remove template</button>
+					<button class="modal-btn secondary template-cancel">Cancel</button>
+					<button class="modal-btn primary template-apply"></button>
+				</div>
+			</dialog>
+		</template>
+
 		<div id="image-modal" class="modal">
 			<div class="background"></div>
 

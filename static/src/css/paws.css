@@ -756,11 +756,17 @@ input:focus {
 	opacity: 1;
 }
 
-.job-pinned-badge {
+.job-badges {
 	position: absolute;
 	top: 8px;
 	right: 8px;
 	z-index: 21;
+	display: flex;
+	gap: 4px;
+}
+
+.job-pinned-badge,
+.job-template-badge {
 	display: flex;
 	align-items: center;
 	padding: 4px;
@@ -769,7 +775,17 @@ input:focus {
 	border-radius: 2px;
 }
 
-.job-pinned-badge svg {
+.job-template-badge {
+	background: var(--c-teal);
+	border: 0;
+	cursor: pointer;
+}
+
+.job-template-badge:hover {
+	background: var(--c-text);
+}
+
+.job-badges svg {
 	width: 14px;
 	height: 14px;
 }
@@ -791,14 +807,31 @@ input:focus {
 	opacity: 1;
 }
 
-.job-card.pinned .job-specs {
+.job-card.pinned .job-specs,
+.job-card.template .job-specs {
 	top: 36px;
 }
 
 .job-card.errored .job-specs {
 	top: 10px;
-	right: 36px;
+	left: 76px;
 	flex-direction: row;
+	justify-content: flex-end;
+}
+
+.job-card.errored .spec-badge {
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.job-card.errored.pinned .job-specs,
+.job-card.errored.template .job-specs {
+	right: 36px;
+}
+
+.job-card.errored.template.pinned .job-specs {
+	right: 62px;
 }
 
 .spec-badge {
@@ -983,6 +1016,10 @@ input:focus {
 	color: var(--c-yellow);
 }
 
+.job-card.template .template-menu-item svg {
+	color: var(--c-teal);
+}
+
 .job-menu-heading {
 	margin: 6px 8px 2px;
 	padding-top: 8px;
@@ -1042,6 +1079,314 @@ body.drag-over::after {
 
 .result-image:not(.blurred) {
 	cursor: pointer;
+}
+
+.template-dialog {
+	width: min(660px, 96vw);
+	max-width: 96vw;
+	max-height: 94dvh;
+	padding: 0 20px;
+	border: 1px solid var(--c-surface1);
+	border-radius: 4px;
+	background: var(--c-base);
+	color: var(--c-text);
+	font-size: 14px;
+	box-shadow: 0 16px 48px rgba(0, 0, 0, 0.35);
+}
+
+.template-dialog::backdrop {
+	background: rgba(24, 25, 38, 0.25);
+	backdrop-filter: blur(10px);
+}
+
+.template-dialog svg {
+	width: 18px;
+	height: 18px;
+	stroke: currentColor;
+	stroke-width: 1.8;
+	stroke-linecap: round;
+	stroke-linejoin: round;
+	fill: none;
+}
+
+.template-dialog button {
+	font-family: inherit;
+}
+
+.template-dialog button:focus-visible {
+	outline: 2px solid var(--c-lavender);
+	outline-offset: 2px;
+}
+
+.template-dialog button:disabled {
+	opacity: 0.55;
+	cursor: default;
+}
+
+.template-heading,
+.template-heading h2,
+.template-slots,
+.template-sources,
+.template-sources button,
+.template-filters,
+.template-actions {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+}
+
+.template-heading {
+	justify-content: space-between;
+	flex-wrap: wrap;
+	padding-top: 18px;
+}
+
+.template-heading h2 {
+	margin: 0;
+	font-size: 18px;
+	font-weight: 600;
+}
+
+.template-heading svg,
+.template-progress {
+	color: var(--c-teal);
+}
+
+.template-progress {
+	font-size: 13px;
+	font-variant-numeric: tabular-nums;
+}
+
+#template-description {
+	margin: 8px 0 14px;
+	color: var(--c-subtext1);
+	line-height: 1.5;
+}
+
+.template-slots button,
+.template-options button {
+	min-width: 0;
+	padding: 0;
+	border: 2px solid var(--c-surface0);
+	border-radius: 4px;
+	overflow: hidden;
+	background: var(--c-mantle);
+	color: var(--c-text);
+	font: inherit;
+	cursor: pointer;
+}
+
+.template-slots button {
+	position: relative;
+	flex: 1 1 0;
+	max-width: 148px;
+}
+
+.template-slots button:enabled:hover,
+.template-options button:hover {
+	border-color: var(--c-overlay2);
+}
+
+.template-slots button[aria-pressed="true"] {
+	border-color: var(--c-teal);
+	background: var(--c-teal);
+	color: var(--c-crust);
+}
+
+.template-slots b {
+	position: absolute;
+	top: 4px;
+	left: 4px;
+	min-width: 20px;
+	line-height: 20px;
+	font-size: 12px;
+	border-radius: 2px;
+	background: var(--c-base);
+	color: var(--c-text);
+}
+
+.template-slots span {
+	display: block;
+	padding: 6px 0;
+	font-size: 13px;
+	font-weight: 600;
+}
+
+.template-slots .ready[aria-pressed="false"] {
+	color: var(--c-green);
+}
+
+.template-slots .ready span::before {
+	content: "";
+	display: inline-block;
+	width: 8px;
+	height: 4px;
+	border: solid currentColor;
+	border-width: 0 0 2px 2px;
+	transform: translateY(-3px) rotate(-45deg);
+	margin-right: 5px;
+}
+
+.template-dialog img {
+	display: block;
+	width: 100%;
+	aspect-ratio: 1;
+	object-fit: contain;
+	background: var(--c-crust);
+}
+
+.template-slots img {
+	height: clamp(76px, 14dvh, 118px);
+}
+
+.template-sources {
+	margin: 16px 0 12px;
+	border-bottom: 1px solid var(--c-surface1);
+}
+
+.template-sources button,
+.template-filters button {
+	background: none;
+	border: 0;
+	color: var(--c-subtext0);
+	font-weight: 600;
+	cursor: pointer;
+}
+
+.template-sources button {
+	justify-content: center;
+	flex: 1;
+	padding: 10px 0;
+	border-bottom: 2px solid transparent;
+	font-size: 14px;
+}
+
+.template-sources button:hover,
+.template-filters button:hover {
+	color: var(--c-text);
+	background: var(--c-surface0);
+}
+
+.template-sources button[aria-pressed="true"] {
+	color: var(--c-teal);
+	border-color: currentColor;
+}
+
+#template-library,
+.template-dropzone {
+	min-height: clamp(150px, 32dvh, 244px);
+}
+
+.template-filters {
+	margin-bottom: 10px;
+	flex-wrap: wrap;
+}
+
+.template-filters button {
+	padding: 7px 10px;
+	border-radius: 3px;
+	font-size: 13px;
+}
+
+.template-filters button[aria-pressed="true"] {
+	background: var(--c-surface1);
+	color: var(--c-text);
+}
+
+.template-filters span {
+	margin-left: 4px;
+	font-weight: 400;
+	color: var(--c-subtext0);
+}
+
+.template-dialog .modal-btn {
+	padding: 9px 12px;
+}
+
+.template-options:has(button) {
+	display: grid;
+	grid-template-columns: repeat(4, minmax(0, 1fr));
+	gap: 4px;
+	max-height: clamp(160px, 40dvh, 380px);
+	overflow-y: auto;
+	padding: 4px;
+	scroll-padding: 4px;
+}
+
+.template-options:not(:has(button)) {
+	text-align: center;
+	padding: 40px 0;
+	color: var(--c-subtext0);
+}
+
+.template-options button {
+	width: 100%;
+	aspect-ratio: 1;
+}
+
+.template-options img {
+	height: 100%;
+}
+
+.template-dropzone {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	justify-content: center;
+	width: 100%;
+	padding: 18px;
+	gap: 10px;
+	border: 2px dashed var(--c-surface2);
+	border-radius: 4px;
+	background: var(--c-mantle);
+	color: var(--c-subtext0);
+	line-height: 1.6;
+	cursor: pointer;
+}
+
+.template-dropzone:hover,
+.template-dialog.drag-over .template-dropzone {
+	border-color: var(--c-teal);
+	background: color-mix(in srgb, var(--c-teal) 8%, var(--c-mantle));
+}
+
+.template-dropzone svg {
+	width: 34px;
+	height: 34px;
+	color: var(--c-teal);
+}
+
+.template-dropzone strong {
+	font-size: 16px;
+	color: var(--c-text);
+}
+
+.template-dropzone b {
+	color: var(--c-teal);
+	text-decoration: underline;
+}
+
+.template-dropzone kbd {
+	padding: 2px 5px;
+	background: var(--c-surface0);
+	border-radius: 3px;
+}
+
+.template-picker .inline-error:not(:empty) {
+	margin-top: 10px;
+}
+
+.template-actions {
+	flex-wrap: wrap;
+	justify-content: flex-end;
+	margin-top: 16px;
+	padding: 14px 0;
+	border-top: 1px solid var(--c-surface1);
+}
+
+.template-dialog .template-remove {
+	color: var(--c-red);
+	margin-right: auto;
 }
 
 .image-modal-content {
@@ -1757,6 +2102,23 @@ body.drag-over::after {
 }
 
 @media (max-width: 560px) {
+	.template-dialog {
+		padding: 0 12px;
+	}
+
+	.template-slots {
+		gap: 4px;
+	}
+
+	.template-slots span {
+		font-size: 12px;
+	}
+
+	.template-dialog .modal-btn,
+	.template-filters button {
+		padding: 9px 8px;
+	}
+
 	.comparison-toolbar {
 		align-items: flex-start;
 		flex-direction: column;
@@ -1810,7 +2172,9 @@ body.drag-over::after {
 
 .job-card.errored .job-meta {
 	position: relative;
+	flex: none;
 	padding: 10px 24px 12px 16px;
+	border-top: 1px solid var(--c-surface0);
 	background: none;
 }
 
@@ -1846,27 +2210,29 @@ body.drag-over::after {
 	text-shadow: 0 1px 2px rgba(0, 0, 0, 0.8);
 }
 
-.errored .job-prompt {
-	line-clamp: 1;
-	-webkit-line-clamp: 1;
-}
-
 .job-error {
 	position: relative;
-	margin: auto 16px;
+	display: flex;
+	flex: 1;
+	flex-direction: column;
+	justify-content: center;
+	gap: 4px;
+	margin: 0 16px 10px;
 	min-height: 0;
-	overflow: auto;
-	overflow-wrap: anywhere;
-	white-space: pre-line;
 	font-size: 13px;
 	line-height: 1.4;
 }
 
 .job-error strong {
-	display: block;
-	margin-bottom: 4px;
 	color: var(--c-red);
 	font-size: 14px;
+}
+
+.job-error-message {
+	overflow-y: auto;
+	overflow-wrap: anywhere;
+	white-space: pre-line;
+	color: var(--c-subtext1);
 }
 
 .modal .background,

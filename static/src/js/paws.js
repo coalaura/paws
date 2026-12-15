@@ -13,6 +13,7 @@ import retrySvg from "../css/icons/retry.svg?raw";
 
 import { dropdown } from "./dropdown.js";
 import { Gallery } from "./gallery.js";
+import { editTemplate, loadTemplate } from "./templates.js";
 import { bindImage, bindResponsiveImage, releaseImage, releaseImages, acquireImage, imageDataURL } from "./image-assets.js";
 import { stream } from "./image-stream.js";
 import { errorMessage, requestJSON } from "./request.js";
@@ -1355,7 +1356,7 @@ async function useAsReference(job) {
 	await addReferenceImage(job.result);
 }
 
-function loadSettings(job) {
+function loadSettings(job, images = job.payload?.images) {
 	if (!job.payload) {
 		return;
 	}
@@ -1429,8 +1430,8 @@ function loadSettings(job) {
 
 	referenceImages = [];
 
-	if (payload.images && payload.images.length > 0) {
-		const imagesToAdd = payload.images.slice(0, MaxImages);
+	if (images?.length) {
+		const imagesToAdd = images.slice(0, MaxImages);
 
 		referenceImages.push(...imagesToAdd.map(img => ({ original: img, processed: img })));
 	}
@@ -1441,11 +1442,14 @@ function loadSettings(job) {
 
 function createJobDOM(job) {
 	const card = document.createElement("div"),
-		promptText = job.payload.prompt;
+		promptText = job.payload.prompt,
+		refs = job.payload.images || [],
+		isTemplate = Boolean(job.templateSlots?.length);
 
 	card.className = "job-card";
 	card.dataset.jobId = job.id;
 	card.classList.toggle("pinned", Boolean(job.pinned));
+	card.classList.toggle("template", isTemplate);
 
 	if (job.status === "errored") {
 		card.classList.add("errored");
@@ -1498,12 +1502,30 @@ function createJobDOM(job) {
 	pinBtn.classList.toggle("active", Boolean(job.pinned));
 	pinBtn.setAttribute("aria-pressed", String(Boolean(job.pinned)));
 
-	const pinnedBadge = document.createElement("div");
+	const badges = document.createElement("div"),
+		pinnedBadge = document.createElement("div");
+
+	badges.className = "job-badges";
 
 	pinnedBadge.className = "job-pinned-badge";
 	pinnedBadge.innerHTML = pinSvg;
 	pinnedBadge.title = "Pinned generation";
 	pinnedBadge.classList.toggle("hidden", !job.pinned);
+
+	badges.append(pinnedBadge);
+
+	const templateIcon = document.getElementById("template-icon").content,
+		templateBtn = document.createElement("button");
+
+	templateBtn.type = "button";
+	templateBtn.className = "job-menu-item template-menu-item";
+	templateBtn.disabled = !refs.length;
+
+	templateBtn.append(templateIcon.cloneNode(true), isTemplate ? "Edit template" : "Create template");
+
+	if (!refs.length) {
+		templateBtn.title = "Templates need at least one reference image";
+	}
 
 	const moveIndicator = document.createElement("span");
 
@@ -1538,8 +1560,6 @@ function createJobDOM(job) {
 	menu.className = "job-menu";
 	const useRefItem = document.createElement("button");
 
-	const refs = job.payload.images || [];
-
 	useRefItem.className = "job-menu-item";
 	useRefItem.innerHTML = `${imageSvg} Use as Reference`;
 	useRefItem.type = "button";
@@ -1568,8 +1588,25 @@ function createJobDOM(job) {
 	const loadSettingsItem = document.createElement("button");
 
 	loadSettingsItem.className = "job-menu-item";
-	loadSettingsItem.innerHTML = `${editSvg} Load Settings`;
 	loadSettingsItem.type = "button";
+
+	if (isTemplate) {
+		const badge = document.createElement("button");
+
+		badge.type = "button";
+		badge.className = "job-template-badge";
+		badge.title = "Load template";
+		badge.setAttribute("aria-label", badge.title);
+
+		badge.append(templateIcon.cloneNode(true));
+
+		badge.addEventListener("click", () => loadSettingsItem.click());
+
+		badges.append(badge);
+		loadSettingsItem.append(templateIcon.cloneNode(true), "Load Template");
+	} else {
+		loadSettingsItem.append(editImageItem.querySelector("svg").cloneNode(true), "Load Settings");
+	}
 
 	const copyPromptItem = document.createElement("button");
 
@@ -1586,6 +1623,7 @@ function createJobDOM(job) {
 	imageHeading.textContent = "Image";
 
 	menu.appendChild(pinBtn);
+	menu.appendChild(templateBtn);
 	menu.appendChild(promptHeading);
 	menu.appendChild(loadSettingsItem);
 	menu.appendChild(copyPromptItem);
@@ -1601,7 +1639,7 @@ function createJobDOM(job) {
 	imgContainer.appendChild(img);
 	imgContainer.appendChild(spinner);
 	imgContainer.appendChild(actions);
-	imgContainer.appendChild(pinnedBadge);
+	imgContainer.appendChild(badges);
 
 	const specs = document.createElement("div");
 
@@ -1753,13 +1791,17 @@ function createJobDOM(job) {
 
 	if (job.status === "errored") {
 		const error = document.createElement("div"),
-			heading = document.createElement("strong");
+			heading = document.createElement("strong"),
+			message = document.createElement("div");
 
 		error.className = "job-error";
-		error.tabIndex = 0;
 		heading.textContent = "Generation failed";
 
-		error.append(heading, errorMessage(job.error));
+		message.className = "job-error-message";
+		message.tabIndex = 0;
+		message.textContent = errorMessage(job.error);
+
+		error.append(heading, message);
 		card.appendChild(error);
 	}
 
@@ -1771,6 +1813,7 @@ function createJobDOM(job) {
 		closeBtn: closeBtn,
 		pinBtn: pinBtn,
 		pinnedBadge: pinnedBadge,
+		templateBtn: templateBtn,
 		meta: meta,
 		dlBtn: dlBtn,
 		retryBtn: retryBtn,
@@ -1788,8 +1831,16 @@ function createJobDOM(job) {
 }
 
 function setupJobUI(ui, job) {
+	function confirmChange(action) {
+		if (job.templateSlots?.length) {
+			return confirm(`${action} this template generation?`);
+		}
+
+		return !job.pinned || confirm(`${action} this pinned generation?`);
+	}
+
 	ui.closeBtn.addEventListener("click", () => {
-		if (job.pinned && !confirm("Remove this pinned generation?")) {
+		if (!confirmChange("Remove")) {
 			return;
 		}
 
@@ -1808,7 +1859,7 @@ function setupJobUI(ui, job) {
 	});
 
 	ui.retryBtn.addEventListener("click", () => {
-		if (job.pinned && !confirm("Retry this pinned generation?")) {
+		if (!confirmChange("Retry")) {
 			return;
 		}
 
@@ -1829,6 +1880,22 @@ function setupJobUI(ui, job) {
 
 		ui.menu.classList.remove("open");
 		ui.card.classList.remove("menu-open");
+	});
+
+	ui.templateBtn.addEventListener("click", () => {
+		closeJobMenus();
+
+		editTemplate(job, slots => {
+			if (slots.length) {
+				job.templateSlots = slots;
+			} else {
+				delete job.templateSlots;
+			}
+
+			gallery.invalidate(job.id);
+
+			saveJobs();
+		});
 	});
 
 	ui.meta.addEventListener("dragstart", event => {
@@ -1922,10 +1989,13 @@ function setupJobUI(ui, job) {
 	});
 
 	ui.loadSettingsItem.addEventListener("click", () => {
-		loadSettings(job);
+		closeJobMenus();
 
-		ui.menu.classList.remove("open");
-		ui.card.classList.remove("menu-open");
+		if (job.templateSlots?.length) {
+			loadTemplate(job, jobs, referenceImages, images => loadSettings(job, images));
+		} else {
+			loadSettings(job);
+		}
 	});
 
 	ui.copyPromptItem.addEventListener("click", async () => {
