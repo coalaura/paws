@@ -1555,6 +1555,18 @@ function createJobDOM(job) {
 	retryBtn.innerHTML = retrySvg;
 	retryBtn.title = "Retry";
 
+	if (job.retryCount > 0) {
+		const retryBadge = document.createElement("span");
+
+		retryBadge.className = "job-retry-badge";
+		retryBadge.title = job.retryCount === 1 ? "1 retry" : `${job.retryCount} retries`;
+		retryBadge.setAttribute("role", "img");
+		retryBadge.setAttribute("aria-label", retryBadge.title);
+		retryBadge.append(retryBtn.querySelector("svg").cloneNode(true), String(job.retryCount));
+
+		badges.appendChild(retryBadge);
+	}
+
 	const menu = document.createElement("div");
 
 	menu.className = "job-menu";
@@ -1639,10 +1651,11 @@ function createJobDOM(job) {
 	imgContainer.appendChild(img);
 	imgContainer.appendChild(spinner);
 	imgContainer.appendChild(actions);
-	imgContainer.appendChild(badges);
 
-	const specs = document.createElement("div");
+	const indicators = document.createElement("div"),
+		specs = document.createElement("div");
 
+	indicators.className = "job-indicators";
 	specs.className = "job-specs";
 
 	const resolution = job.payload.image?.resolution;
@@ -1682,7 +1695,8 @@ function createJobDOM(job) {
 		});
 	}
 
-	imgContainer.appendChild(specs);
+	indicators.append(badges, specs);
+	imgContainer.appendChild(indicators);
 
 	const meta = document.createElement("div");
 
@@ -2043,6 +2057,7 @@ async function startGenerationJob(retryJob = null) {
 
 		job = retryJob;
 
+		job.retryCount = (job.retryCount ?? 0) + 1;
 		job.status = "pending";
 		job.result = null;
 
