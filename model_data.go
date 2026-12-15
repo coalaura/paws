@@ -4,32 +4,29 @@ type ImagePricing struct {
 	K1 float64 `json:"k_1,omitzero"`
 	K2 float64 `json:"k_2,omitzero"`
 	K4 float64 `json:"k_4,omitzero"`
+	K8 float64 `json:"k_8,omitzero"`
 }
 
 func NewImagePricing(k ...float64) *ImagePricing {
-	if len(k) < 1 || len(k) > 3 {
+	if len(k) < 1 || len(k) > 4 {
 		return nil
 	}
 
-	var (
-		k1 = k[0]
-		k2 float64
-		k4 float64
-	)
+	pricing := &ImagePricing{K1: k[0]}
 
 	if len(k) > 1 {
-		k2 = k[1]
-
-		if len(k) > 2 {
-			k4 = k[2]
-		}
+		pricing.K2 = k[1]
 	}
 
-	return &ImagePricing{
-		K1: k1,
-		K2: k2,
-		K4: k4,
+	if len(k) > 2 {
+		pricing.K4 = k[2]
 	}
+
+	if len(k) > 3 {
+		pricing.K8 = k[3]
+	}
+
+	return pricing
 }
 
 // Since there is no reliable image output pricing data :(

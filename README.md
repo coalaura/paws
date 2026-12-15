@@ -23,7 +23,7 @@ paws is a private, self-hosted web interface for generating images via AI models
 - **Grid Gallery**: View all your generated images in a responsive, dynamic grid.
 - **Image Specifications**: See the requested resolution and calculated aspect ratio directly on the image card.
 - **Advanced Model Selection**:
-  - Pricing badges show costs for `1K`, `2K` and `4K` generations.
+  - Pricing badges show costs for `1K`, `2K`, `4K` and `8K` generations where supported.
   - Fuzzy search helps you quickly find the exact model you need.
   - Favorite models and drag-and-drop to reorder them for quick access.
 - **Usage Tracking**: Keep track of your spending with a clickable usage display that cycles through daily, weekly, monthly and total costs.

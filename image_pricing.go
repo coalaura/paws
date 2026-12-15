@@ -138,10 +138,12 @@ func imagePricingBadges(model *Model) *ImagePricing {
 			pricing.K2 = estimate.Estimate
 		case "4K":
 			pricing.K4 = estimate.Estimate
+		case "8K":
+			pricing.K8 = estimate.Estimate
 		}
 	}
 
-	if pricing.K1 == 0 && pricing.K2 == 0 && pricing.K4 == 0 {
+	if *pricing == (ImagePricing{}) {
 		return nil
 	}
 

@@ -315,6 +315,23 @@ func estimateImageQuantities(request EstimateRequest) imageQuantities {
 
 		quantities.OutputTokens = prices[quality] / 0.000008
 		quantities.Notes = append(quantities.Notes, "Mini output uses the published rounded per-image estimates; reference tokens are approximate.")
+	case "google/gemini-nano-banana-3":
+		// https://ai.google.dev/gemini-api/docs/models/gemini-nano-banana-3
+		switch request.Resolution {
+		case "", "auto", "1K":
+			quantities.OutputTokens = 1120
+		case "2K":
+			quantities.OutputTokens = 1680
+		case "4K":
+			quantities.OutputTokens = 3780
+		case "8K":
+			quantities.OutputTokens = 11340
+		default:
+			quantities.OutputTokens = -1
+		}
+
+		// Approximate each reference as one 1K input image.
+		quantities.InputTokens = float64(len(request.References) * 1120)
 	case "google/gemini-2.5-flash-image":
 		quantities.OutputTokens = 1290
 		quantities.InputTokens = float64(len(request.References) * 1290)
@@ -397,6 +414,8 @@ func resolutionEdge(resolution string) int {
 		return 3584
 	case "4K":
 		return 4096
+	case "8K":
+		return 8192
 	default:
 		return 1024
 	}

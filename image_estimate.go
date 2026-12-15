@@ -57,6 +57,9 @@ type imageTokenRates struct {
 
 var (
 	imageModelTokenRates = map[string]imageTokenRates{
+		// https://ai.google.dev/gemini-api/docs/pricing#gemini-nano-banana-3
+		"google/gemini-nano-banana-3": {ImageIn: 1.5, ImageOut: 30, TextIn: 1.5},
+
 		// https://openrouter.ai/api/v1/images/models/{model}/endpoints
 		"microsoft/mai-image-2.7":            {ImageIn: 8, ImageOut: 34, TextIn: 5},
 		"microsoft/mai-image-2.7-flash":      {ImageIn: 2.5, ImageOut: 10, TextIn: 1.75},
@@ -108,6 +111,12 @@ var (
 
 func (p *ImagePricing) forResolution(resolution string) float64 {
 	switch resolution {
+	case "8K":
+		if p.K8 > 0 {
+			return p.K8
+		}
+
+		fallthrough
 	case string(openingrouter.ImageResolution4K):
 		if p.K4 > 0 {
 			return p.K4

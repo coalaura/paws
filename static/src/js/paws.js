@@ -2267,8 +2267,6 @@ async function loadData() {
 				}
 
 				if (model.pricing) {
-					const { k_1, k_2, k_4 } = model.pricing;
-
 					const getPriceClass = price => {
 						if (price > 0.12) {
 							return "expensive";
@@ -2285,22 +2283,19 @@ async function loadData() {
 						return "normal";
 					};
 
-					const prices = [];
+					option.priceBadges = [];
 
-					if (k_1 != null) {
-						prices.push(`<span class="price-badge ${getPriceClass(k_1)}">1K: ${formatMoney(k_1)}</span>`);
-					}
+					for (const tier of [1, 2, 4, 8]) {
+						const price = model.pricing[`k_${tier}`];
 
-					if (k_2 != null) {
-						prices.push(`<span class="price-badge ${getPriceClass(k_2)}">2K: ${formatMoney(k_2)}</span>`);
-					}
+						if (price == null) {
+							continue;
+						}
 
-					if (k_4 != null) {
-						prices.push(`<span class="price-badge ${getPriceClass(k_4)}">4K: ${formatMoney(k_4)}</span>`);
-					}
-
-					if (prices.length > 0) {
-						option.dataset.prices = prices.join("");
+						option.priceBadges.push({
+							className: getPriceClass(price),
+							label: `${tier}K: ${formatMoney(price)}`,
+						});
 					}
 				}
 

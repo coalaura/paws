@@ -84,7 +84,6 @@ class Dropdown {
 				isFavorite = !!option.dataset.favorite,
 				isDisabled = !!option.dataset.disabled,
 				isNew = !!option.dataset.new,
-				prices = option.dataset.prices?.trim(),
 				tabData = option.dataset.tabs?.trim();
 
 			const optionTabs = tabData
@@ -106,7 +105,7 @@ class Dropdown {
 				disabled: isDisabled,
 				noFavorite: "noFavorite" in option.dataset,
 				new: isNew,
-				prices: prices,
+				prices: option.priceBadges,
 				tabs: optionTabs,
 
 				search: searchable(option.textContent),
@@ -332,10 +331,15 @@ class Dropdown {
 			}
 
 			// prices
-			if (option.prices) {
+			if (option.prices?.length) {
 				const _prices = make("span", "prices");
 
-				_prices.innerHTML = option.prices;
+				for (const price of option.prices) {
+					const badge = make("span", "price-badge", price.className);
+
+					badge.textContent = price.label;
+					_prices.appendChild(badge);
+				}
 
 				_label.appendChild(_prices);
 			}
