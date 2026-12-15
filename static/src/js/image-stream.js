@@ -1,7 +1,31 @@
 import { unpack } from "msgpackr";
+import { errorMessage, networkError, request, responseError, sizeErrorMessage } from "./request.js";
 
 const ChunkTypes = ["start", "image", "error", "end", "alive", "usage"],
-	MaxFrameLength = 64 * 1024 * 1024;
+	MaxFrameLength = 64 * 1024 * 1024,
+	ImageTooLarge = "The generated image is too large for the 64 MiB stream limit. Try a lower output resolution.";
+
+function generationError(data) {
+	const message = errorMessage(data, "The image provider failed without giving a reason. Try again.");
+
+	if (message === "image exceeds frame size limit" || message === "image frame exceeds size limit") {
+		return new Error(ImageTooLarge);
+	}
+
+	if (message === "no content returned") {
+		return new Error("The provider returned no image. Try a different prompt or model.");
+	}
+
+	if (/(?:^|code |http[: ]+|status[: ]+)413\b|(?:request|payload|content) (?:entity )?too large/i.test(message)) {
+		return new Error(sizeErrorMessage(message));
+	}
+
+	if (/context deadline exceeded|i\/o timeout|Client\.Timeout/.test(message)) {
+		return new Error("The image provider timed out. Try again later.");
+	}
+
+	return new Error(message);
+}
 
 class FrameParser {
 	constructor() {
@@ -31,8 +55,12 @@ class FrameParser {
 
 				const size = new DataView(this.header.buffer).getUint32(1, true);
 
-				if (!ChunkTypes[this.header[0]] || size > MaxFrameLength) {
-					throw new Error("Invalid stream frame header");
+				if (!ChunkTypes[this.header[0]]) {
+					throw new Error("The server sent an unrecognized image stream. Reload the page and try again.");
+				}
+
+				if (size > MaxFrameLength) {
+					throw new Error(ImageTooLarge);
 				}
 
 				this.payload = new Uint8Array(size);
@@ -46,8 +74,15 @@ class FrameParser {
 			offset += length;
 
 			if (this.payloadUsed === this.payload.length) {
-				const type = ChunkTypes[this.header[0]],
+				const type = ChunkTypes[this.header[0]];
+
+				let data;
+
+				try {
 					data = this.payload.length ? unpack(this.payload) : null;
+				} catch {
+					throw new Error("The image stream contained unreadable data. Try again.");
+				}
 
 				this.headerUsed = 0;
 				this.payloadUsed = 0;
@@ -65,22 +100,22 @@ class FrameParser {
 
 	finish() {
 		if (this.headerUsed || this.payload) {
-			throw new Error("Truncated image stream");
+			throw new Error("The connection closed before all image data arrived. Try again.");
 		}
 	}
 }
 
 export async function stream(url, options, callback) {
 	const signal = options.signal,
-		response = await fetch(url, options);
+		response = await request(url, options);
 
 	// Request bodies may contain transient base64. Do not retain them while reading the response.
 	options = null;
 
-	if (!response.ok) {
-		const error = await response.json().catch(() => null);
+	const contentType = response.headers.get("Content-Type")?.split(";")[0];
 
-		throw new Error(error?.error || response.statusText);
+	if (!response.body || (contentType && contentType !== "application/x-paws-stream")) {
+		throw await responseError(response, signal);
 	}
 
 	const reader = response.body.getReader(),
@@ -90,7 +125,9 @@ export async function stream(url, options, callback) {
 
 	try {
 		while (true) {
-			const { value, done } = await reader.read();
+			const { value, done } = await reader.read().catch(error => {
+				throw networkError(error, signal, true);
+			});
 
 			if (done) {
 				break;
@@ -98,7 +135,11 @@ export async function stream(url, options, callback) {
 
 			await parser.push(value, async chunk => {
 				if (ended) {
-					throw new Error("Frame after stream end");
+					throw new Error("The server sent unexpected data after the image stream ended.");
+				}
+
+				if (chunk.type === "error") {
+					throw generationError(chunk.data);
 				}
 
 				ended = chunk.type === "end";
@@ -110,10 +151,10 @@ export async function stream(url, options, callback) {
 		parser.finish();
 
 		if (!ended) {
-			throw new Error("Image stream ended without an end frame");
+			throw new Error("The image stream ended before generation finished. Try again.");
 		}
 	} finally {
-		await reader.cancel().catch(() => {});
+		await reader.cancel().catch(() => { });
 
 		reader.releaseLock();
 	}

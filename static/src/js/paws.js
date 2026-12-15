@@ -15,6 +15,7 @@ import { dropdown } from "./dropdown.js";
 import { Gallery } from "./gallery.js";
 import { bindImage, bindResponsiveImage, releaseImage, releaseImages, acquireImage, imageDataURL } from "./image-assets.js";
 import { stream } from "./image-stream.js";
+import { errorMessage, requestJSON } from "./request.js";
 import { ImageAdjustmentKeys, adjustImageTones, drawEditedImage, imageFrame, imageAdjustments, hasImageAdjustments } from "./image-transform.js";
 import { fitCropAspect, resizeCrop } from "./crop-geometry.js";
 import { EditHistory } from "./edit-history.js";
@@ -45,6 +46,10 @@ const $loader = document.getElementById("global-loader"),
 	$prompt = document.getElementById("prompt"),
 	$appVersion = document.getElementById("app-version"),
 	$refImagesContainer = document.getElementById("reference-images"),
+	$referenceError = document.getElementById("reference-error"),
+	$usageError = document.getElementById("usage-error"),
+	$modelError = document.getElementById("model-error"),
+	$retryModels = document.getElementById("retry-models"),
 	$addRefBtn = document.getElementById("add-ref-btn"),
 	$fileInput = document.getElementById("file-input"),
 	$refCount = document.getElementById("ref-count"),
@@ -114,10 +119,14 @@ const $loader = document.getElementById("global-loader"),
 	$composerTabs = document.querySelectorAll(".composer-tab"),
 	$systemDefaultToggle = document.getElementById("system-default-toggle");
 
+let jobs;
+
 try {
 	await connectDB();
+	jobs = await loadJobs();
 } catch (error) {
-	$loader.textContent = `Could not load history: ${error.message}. History has not been cleared. Reload to retry.`;
+	$loader.setAttribute("role", "alert");
+	$loader.textContent = `Could not load history: ${errorMessage(error)} History has not been cleared. Reload to retry.`;
 
 	throw error;
 }
@@ -126,8 +135,8 @@ const executions = new Map(),
 	referenceSizeCache = new WeakMap();
 
 let referenceImages = load("referenceImages", []),
-	jobs = await loadJobs(),
 	modelsData = [],
+	usageSeq = 0,
 	currentUsageType = load("usageType", "daily"),
 	currentUsageData = null,
 	useDefaultSys = load("useDefaultSystem", false),
@@ -247,8 +256,7 @@ function saveJobs() {
 }
 
 function reportStorageError(error) {
-	$loader.textContent = `Could not save history: ${error.message}. Keep this page open and free browser storage before retrying.`;
-	$loader.classList.remove("hidden");
+	document.getElementById("storage-error").textContent = `Some changes could not be saved: ${errorMessage(error)} Keep this page open to avoid losing work.`;
 }
 
 window.addEventListener("paws-storage-error", event => reportStorageError(event.detail));
@@ -324,12 +332,26 @@ document.addEventListener("click", event => {
 
 $grid.parentElement.addEventListener("scroll", closeJobMenus);
 
-async function addReferenceImage(source) {
-	if (!source || referenceImages.length >= MaxImages) {
+async function addReferenceImage(source, clearError = true) {
+	if (clearError) {
+		$referenceError.textContent = "";
+	}
+
+	if (referenceImages.length >= MaxImages) {
+		$referenceError.textContent = `You can use up to ${MaxImages} reference images. Remove one to add another.`;
+
 		return;
 	}
 
-	const id = await importAsset(source);
+	let id;
+
+	try {
+		id = await importAsset(source);
+	} catch (error) {
+		$referenceError.textContent = `Could not add reference image: ${errorMessage(error)}`;
+
+		return;
+	}
 
 	if (referenceImages.length < MaxImages) {
 		referenceImages.push({
@@ -473,7 +495,7 @@ async function downloadReferenceImage(item, index) {
 	} catch (error) {
 		console.error("Failed to download reference image", error);
 
-		alert("Could not download the reference image.");
+		$referenceError.textContent = `Could not download the reference image: ${errorMessage(error)}`;
 	} finally {
 		setTimeout(() => lease.release(), 1000);
 	}
@@ -855,7 +877,7 @@ function openCropModal(item, isGeneration = false) {
 			if (cropSourceImage === source) {
 				closeCropModal();
 
-				alert(`Could not load image: ${error.message}`);
+				alert(`Could not load image: ${errorMessage(error)}`);
 			}
 		}
 	};
@@ -1081,25 +1103,22 @@ async function fetchCostEstimate($costSpan, seq) {
 			return;
 		}
 
-		const response = await fetch("/-/cost", {
+		const data = await requestJSON("/-/cost", {
 			method: "POST",
 			headers: { "Content-Type": "application/json" },
 			body: JSON.stringify({ ...request, references }),
 			signal: controller.signal,
 		});
 
-		const data = await response.json();
-
 		if (seq !== costEstimateSeq) {
 			return;
 		}
 
-		const available = response.ok && data.available !== false && Number.isFinite(data.estimate) && data.estimate >= 0;
+		const available = data.available !== false && Number.isFinite(data.estimate) && data.estimate >= 0;
 
 		const title = [
 			data.source === "fallback" ? "Fallback estimate." : "Estimated cost for one image.",
 			...(data.notes || []),
-			data.error || "",
 		].filter(Boolean).join("\n");
 
 		if (available) {
@@ -1112,12 +1131,8 @@ async function fetchCostEstimate($costSpan, seq) {
 			setCostEstimate($costSpan, "unavailable", "unavailable", title);
 		}
 	} catch (error) {
-		if (error.name !== "AbortError") {
-			console.error("Failed to fetch cost estimate", error);
-		}
-
-		if (seq === costEstimateSeq) {
-			setCostEstimate($costSpan, "unavailable", "unavailable", "Could not fetch the cost estimate.");
+		if (seq === costEstimateSeq && !controller.signal.aborted) {
+			setCostEstimate($costSpan, "error", errorMessage(error));
 		}
 	}
 }
@@ -1232,6 +1247,7 @@ function renderReferenceImages() {
 			}
 
 			referenceImages.splice(index, 1);
+			$referenceError.textContent = "";
 
 			renderReferenceImages();
 		});
@@ -1316,25 +1332,23 @@ function renderReferenceImages() {
 }
 
 async function handleFiles(files) {
-	for (const file of files) {
-		if (referenceImages.length >= MaxImages) {
-			break;
-		}
+	$referenceError.textContent = "";
 
+	for (const file of files) {
 		if (!file.type.startsWith("image/")) {
+			$referenceError.textContent = "Only image files can be used as references.";
+
 			continue;
 		}
 
-		await addReferenceImage(file);
+		await addReferenceImage(file, false);
 	}
 
 	renderReferenceImages();
 }
 
 async function useAsReference(job) {
-	if (!job.result || referenceImages.length >= MaxImages) {
-		console.warn("Maximum reference images reached");
-
+	if (!job.result) {
 		return;
 	}
 
@@ -1410,6 +1424,8 @@ function loadSettings(job) {
 	}
 
 	updateAvailableOptions();
+
+	$referenceError.textContent = "";
 
 	referenceImages = [];
 
@@ -1730,23 +1746,23 @@ function createJobDOM(job) {
 		promptDiv.appendChild(italic);
 	}
 
-	const errorDiv = document.createElement("div");
-
-	errorDiv.className = "job-error";
-
-	if (job.status !== "errored") {
-		errorDiv.classList.add("hidden");
-	}
-
-	if (job.error) {
-		errorDiv.textContent = job.error;
-	}
-
 	meta.appendChild(promptDiv);
-	meta.appendChild(errorDiv);
 	meta.appendChild(moveIndicator);
 
 	card.appendChild(imgContainer);
+
+	if (job.status === "errored") {
+		const error = document.createElement("div"),
+			heading = document.createElement("strong");
+
+		error.className = "job-error";
+		error.tabIndex = 0;
+		heading.textContent = "Generation failed";
+
+		error.append(heading, errorMessage(job.error));
+		card.appendChild(error);
+	}
+
 	card.appendChild(meta);
 	card.appendChild(menu);
 
@@ -1766,7 +1782,6 @@ function createJobDOM(job) {
 		copyPromptItem: copyPromptItem,
 		$img: img,
 		$spinner: spinner,
-		$error: errorDiv,
 		$cost: costBadge,
 		$timer: timerBadge,
 	};
@@ -1853,6 +1868,8 @@ function setupJobUI(ui, job) {
 			link.download = `p${(job.finishedAt || job.startedAt).toString(16)}.${info.type.split("/")[1] || "png"}`;
 
 			link.click();
+		} catch (error) {
+			alert(`Could not download the image: ${errorMessage(error)}`);
 		} finally {
 			setTimeout(() => lease.release(), 1000);
 		}
@@ -1920,7 +1937,7 @@ function setupJobUI(ui, job) {
 		} catch (error) {
 			console.error("Failed to copy prompt", error);
 
-			alert("Could not copy the prompt to the clipboard.");
+			alert(`Could not copy the prompt: ${errorMessage(error)}`);
 		}
 	});
 
@@ -1939,6 +1956,10 @@ function setupJobUI(ui, job) {
 }
 
 async function startGenerationJob(retryJob = null) {
+	if (!retryJob && $generateBtn.disabled) {
+		return;
+	}
+
 	let job;
 
 	if (retryJob) {
@@ -2013,8 +2034,8 @@ async function startGenerationJob(retryJob = null) {
 			}
 
 			if (chunk.type === "image") {
-				if (!(chunk.data?.bytes instanceof Uint8Array) || !/^image\/(png|jpeg|webp|gif|avif)$/.test(chunk.data.mime)) {
-					throw new Error("Invalid binary image frame");
+				if (!(chunk.data?.bytes instanceof Uint8Array) || !chunk.data.bytes.length || !/^image\/(png|jpeg|webp|gif|avif)$/.test(chunk.data.mime)) {
+					throw new Error("The provider returned an empty or unsupported image. Try another model.");
 				}
 
 				const id = await importAsset(new Blob([chunk.data.bytes], { type: chunk.data.mime }), signal);
@@ -2024,8 +2045,6 @@ async function startGenerationJob(retryJob = null) {
 				}
 
 				job.result = id;
-			} else if (chunk.type === "error") {
-				throw new Error(chunk.data);
 			} else if (chunk.type === "usage") {
 				job.cost = chunk.data;
 			}
@@ -2037,7 +2056,7 @@ async function startGenerationJob(retryJob = null) {
 
 		if (isCurrent()) {
 			if (!job.result) {
-				throw new Error("No image returned");
+				throw new Error("The provider returned no image. Try a different prompt or model.");
 			}
 
 			job.status = "done";
@@ -2048,7 +2067,7 @@ async function startGenerationJob(retryJob = null) {
 	} catch (error) {
 		if (isCurrent()) {
 			job.status = "errored";
-			job.error = error.message;
+			job.error = errorMessage(error);
 		}
 	} finally {
 		for (const release of releases) {
@@ -2091,28 +2110,40 @@ async function prepareGenerationRequest(job, signal, releases) {
 }
 
 async function fetchUsage() {
-	try {
-		const res = await fetch("/-/usage");
+	const seq = ++usageSeq;
 
-		if (res.ok) {
-			currentUsageData = await res.json();
+	try {
+		const data = await requestJSON("/-/usage");
+
+		if (!UsageTypes.every(type => Number.isFinite(data[type]))) {
+			throw new Error("The server returned incomplete usage data.");
+		}
+
+		if (seq === usageSeq) {
+			currentUsageData = data;
+
+			$usageError.textContent = "";
 
 			updateUsageDisplay();
 		}
 	} catch (err) {
-		console.error("Failed to fetch usage", err);
+		if (seq === usageSeq) {
+			currentUsageData = null;
+
+			$usageDisplay.textContent = "Retry usage";
+			$usageDisplay.title = "Refresh usage";
+			$usageError.textContent = `Could not load usage: ${errorMessage(err)}`;
+		}
 	}
 }
 
 async function loadData() {
+	$generateBtn.disabled = true;
+	$retryModels.hidden = true;
+	$modelError.textContent = "";
+
 	try {
-		const response = await fetch("/-/data");
-
-		if (!response.ok) {
-			throw new Error(response.statusText);
-		}
-
-		const data = await response.json();
+		const data = await requestJSON("/-/data");
 
 		if (data.version != null) {
 			$appVersion.textContent = data.version;
@@ -2125,7 +2156,11 @@ async function loadData() {
 			return;
 		}
 
-		$model.innerHTML = "";
+		if (!Array.isArray(data.models) || !data.models.length) {
+			throw new Error("No image models are available.");
+		}
+
+		$model.replaceChildren();
 
 		const existingDropdown = $model.nextElementSibling;
 
@@ -2190,7 +2225,7 @@ async function loadData() {
 
 		const savedModel = load("model");
 
-		if (savedModel) {
+		if (savedModel && modelsData.some(model => model.id === savedModel)) {
 			$model.value = savedModel;
 		}
 
@@ -2205,22 +2240,29 @@ async function loadData() {
 		});
 
 		updateAvailableOptions();
-	} catch (err) {
-		console.error("Failed to load data:", err);
 
-		dropdown($model);
+		$generateBtn.disabled = false;
+
+		fetchUsage();
+	} catch (err) {
+		$modelError.textContent = `Could not load models: ${errorMessage(err)}`;
+		$retryModels.hidden = false;
+
+		updateResolutionEstimate();
 	}
 }
+
+$retryModels.addEventListener("click", loadData);
 
 async function login() {
 	const username = $username.value.trim(),
 		password = $password.value.trim();
 
 	if (!username || !password) {
-		throw new Error("missing username or password");
+		throw new Error("Enter both a username and a password.");
 	}
 
-	const data = await fetch("/-/auth", {
+	const data = await requestJSON("/-/auth", {
 		method: "POST",
 		headers: {
 			"Content-Type": "application/json",
@@ -2229,14 +2271,20 @@ async function login() {
 			username: username,
 			password: password,
 		}),
-	}).then(response => response.json());
+	});
 
-	if (!data?.authenticated) {
-		throw new Error(data.error || "authentication failed");
+	if (!data.authenticated) {
+		throw new Error("Authentication failed. Check your username and password.");
 	}
 }
 
 $usageDisplay.addEventListener("click", event => {
+	if (!currentUsageData) {
+		fetchUsage();
+
+		return;
+	}
+
 	if (event.button === 0) {
 		const idx = UsageTypes.indexOf(currentUsageType);
 
@@ -2264,12 +2312,8 @@ $login.addEventListener("click", async () => {
 		$authentication.classList.remove("open");
 
 		await loadData();
-
-		fetchUsage();
 	} catch (err) {
-		console.error(err);
-
-		$authError.textContent = `Error: ${err.message}`;
+		$authError.textContent = errorMessage(err);
 
 		$authentication.classList.add("errored");
 
@@ -2907,7 +2951,7 @@ $applyCropBtn.addEventListener("click", async () => {
 		if (error.name !== "AbortError") {
 			console.error("Failed to edit image", error);
 
-			alert("Could not apply the image edits.");
+			alert(`Could not apply the image edits: ${errorMessage(error)}`);
 		}
 	} finally {
 		if (session === cropSession) {
@@ -3108,7 +3152,7 @@ await loadData();
 for (const job of jobs) {
 	if (job.status === "pending") {
 		job.status = "errored";
-		job.error = "Aborted (page reload)";
+		job.error = "The page reloaded before generation finished. Retry to start again.";
 	}
 
 }
@@ -3450,7 +3494,5 @@ renderPresets();
 syncPresetSelection();
 
 setComposerPane(activeComposerPane, false);
-
-fetchUsage();
 
 $loader.classList.add("hidden");

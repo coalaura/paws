@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"net/http"
@@ -149,6 +150,15 @@ func HandleImageEstimate(w http.ResponseWriter, r *http.Request) {
 
 	err := json.NewDecoder(r.Body).Decode(&req)
 	if err != nil {
+		_, tooLarge := errors.AsType[*http.MaxBytesError](err)
+		if tooLarge {
+			RespondJson(w, http.StatusRequestEntityTooLarge, map[string]any{
+				"error": "The cost estimate request exceeds 1 MiB. Shorten the prompt or system message.",
+			})
+
+			return
+		}
+
 		RespondJson(w, http.StatusBadRequest, map[string]any{
 			"error": "invalid json",
 		})
