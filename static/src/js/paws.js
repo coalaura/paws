@@ -1326,11 +1326,13 @@ function renderReferenceImages() {
 	hint.textContent = next < 0 ? "" : `Paste or drop to fill #${next + 1} next, or click a marked image.`;
 	$refCount.textContent = `(${referenceImages.length}/${MaxImages})`;
 
-	const canAdd = next < 0 && referenceImages.length < MaxImages;
+	const showAdd = referenceImages.length === 1 || (next < 0 && referenceImages.length < MaxImages);
 
-	$addRefBtn.classList.toggle("hidden", !canAdd);
+	$addRefBtn.classList.toggle("hidden", !showAdd);
+	$addRefBtn.disabled = next >= 0;
+	$addRefBtn.title = next >= 0 ? "Fill the replacement slot first" : "Add reference image";
 
-	const totalElements = referenceImages.length + (canAdd ? 1 : 0);
+	const totalElements = referenceImages.length + (showAdd ? 1 : 0);
 
 	$refImagesContainer.setAttribute("data-total", totalElements);
 

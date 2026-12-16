@@ -483,13 +483,6 @@ input:focus {
 #reference-images {
 	display: grid;
 	gap: 12px;
-	grid-template-columns: minmax(0, 1fr);
-}
-
-#reference-images[data-total="2"],
-#reference-images[data-total="3"],
-#reference-images[data-total="4"],
-#reference-images[data-total="5"] {
 	grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
@@ -669,6 +662,7 @@ input:focus {
 }
 
 #reference-images[data-total="1"] #add-ref-btn {
+	grid-column: 1 / -1;
 	aspect-ratio: 3 / 1;
 	min-height: 80px;
 }
@@ -677,7 +671,12 @@ input:focus {
 	aspect-ratio: 1 / 1;
 }
 
-#add-ref-btn:hover {
+#add-ref-btn:disabled {
+	opacity: 0.45;
+	cursor: not-allowed;
+}
+
+#add-ref-btn:enabled:hover {
 	background: var(--c-surface0);
 	color: var(--c-text);
 	border-color: var(--c-surface2);
