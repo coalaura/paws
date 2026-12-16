@@ -34,7 +34,6 @@ type Chunk struct {
 }
 
 type Stream struct {
-	mx  sync.Mutex
 	wr  http.ResponseWriter
 	ctx context.Context
 }
@@ -46,9 +45,6 @@ var pool = sync.Pool{
 }
 
 func (s *Stream) WriteChunk(chunk *Chunk) error {
-	s.mx.Lock()
-	defer s.mx.Unlock()
-
 	debugIf(chunk.Type == ChunkError, "error: %v", chunk.Data)
 
 	err := s.ctx.Err()
@@ -114,15 +110,15 @@ func GetFreeBuffer() *bytes.Buffer {
 	return buf
 }
 
-func NewStream(w http.ResponseWriter, ctx context.Context) (*Stream, error) {
+func NewStream(w http.ResponseWriter, ctx context.Context) *Stream {
 	w.Header().Set("Content-Type", "application/x-paws-stream")
-	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Accel-Buffering", "no")
 
 	return &Stream{
 		wr:  w,
 		ctx: ctx,
-	}, nil
+	}
 }
 
 func NewChunk(typ ChunkType, data any) *Chunk {

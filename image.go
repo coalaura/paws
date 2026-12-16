@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/coalaura/openingrouter"
 )
@@ -164,46 +163,21 @@ func HandleImage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	debug("preparing stream")
-
-	ctx := r.Context()
-
-	response, err := NewStream(w, ctx)
-	if err != nil {
-		RespondJson(w, http.StatusBadRequest, map[string]any{
-			"error": err.Error(),
-		})
+	stream := startImageStream(r.Header.Get(streamHeader))
+	if stream == nil {
+		RespondJson(w, http.StatusConflict, map[string]any{"error": "Invalid or duplicate stream key."})
 
 		return
 	}
-
-	debug("handling request")
-
-	go func() {
-		ticker := time.NewTicker(5 * time.Second)
-		defer ticker.Stop()
-
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-ticker.C:
-				response.WriteChunk(NewChunk(ChunkAlive, nil))
-			}
-		}
-	}()
 
 	dump("image.json", request)
 
-	err = RunCompletion(ctx, response, request)
-	if err != nil {
-		response.WriteChunk(NewChunk(ChunkError, err))
+	go stream.generate(request)
 
-		return
-	}
+	stream.serve(w, r)
 }
 
-func RunCompletion(ctx context.Context, response *Stream, request *openingrouter.ImageGenerationRequest) error {
+func RunCompletion(ctx context.Context, response *imageStream, request *openingrouter.ImageGenerationRequest) error {
 	stream, err := OpenRouterStartImageStream(ctx, *request)
 	if err != nil {
 		return fmt.Errorf("stream.start: %v", err)
@@ -240,10 +214,7 @@ func RunCompletion(ctx context.Context, response *Stream, request *openingrouter
 				return err
 			}
 
-			err = response.WriteChunk(NewChunk(ChunkImage, image))
-			if err != nil {
-				return err
-			}
+			response.publish(NewChunk(ChunkImage, image))
 
 			hasContent = true
 		}
@@ -254,13 +225,10 @@ func RunCompletion(ctx context.Context, response *Stream, request *openingrouter
 	}
 
 	if cost != -1 {
-		err = response.WriteChunk(NewChunk(ChunkUsage, cost))
-		if err != nil {
-			return err
-		}
+		response.publish(NewChunk(ChunkUsage, cost))
 	}
 
-	return response.WriteChunk(NewChunk(ChunkEnd, nil))
+	return nil
 }
 
 func decodeImageFrame(encoded string) (*ImageFrame, error) {

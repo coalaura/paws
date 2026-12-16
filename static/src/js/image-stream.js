@@ -1,5 +1,5 @@
 import { unpack } from "msgpackr";
-import { errorMessage, networkError, request, responseError, sizeErrorMessage } from "./request.js";
+import { errorMessage, NetworkError, networkError, request, responseError, sizeErrorMessage } from "./request.js";
 
 const ChunkTypes = ["start", "image", "error", "end", "alive", "usage"],
 	MaxFrameLength = 64 * 1024 * 1024,
@@ -111,7 +111,7 @@ class FrameParser {
 
 	finish() {
 		if (this.headerUsed || this.payload) {
-			throw new Error("The connection closed before all image data arrived. Try again.");
+			throw new NetworkError("The connection closed before all image data arrived. Try again.");
 		}
 	}
 }
@@ -162,7 +162,7 @@ export async function stream(url, options, callback) {
 		parser.finish();
 
 		if (!ended) {
-			throw new Error("The image stream ended before generation finished. Try again.");
+			throw new NetworkError("The image stream ended before generation finished. Try again.");
 		}
 	} finally {
 		await reader.cancel().catch(() => { });

@@ -35,6 +35,8 @@ export function errorMessage(error, fallback = "Something went wrong. Please try
 	return message.length > 1000 ? `${message.slice(0, 1000)}...` : message;
 }
 
+export class NetworkError extends Error {}
+
 export function networkError(error, signal, reading = false) {
 	signal?.throwIfAborted();
 
@@ -47,12 +49,12 @@ export function networkError(error, signal, reading = false) {
 	}
 
 	if (globalThis.navigator?.onLine === false) {
-		return new Error("You appear to be offline. Reconnect and try again.");
+		return new NetworkError("You appear to be offline. Reconnect and try again.");
 	}
 
 	const reason = reading ? "The connection was lost while receiving the response." : "Could not reach the server.";
 
-	return new Error(`Network error: ${reason} Check your connection and try again.`, { cause: error });
+	return new NetworkError(`Network error: ${reason} Check your connection and try again.`, { cause: error });
 }
 
 export function sizeErrorMessage(detail) {

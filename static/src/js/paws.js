@@ -16,7 +16,7 @@ import { Gallery } from "./gallery.js";
 import { editTemplate } from "./templates.js";
 import { bindImage, bindResponsiveImage, releaseImage, releaseImages, acquireImage, imageDataURL } from "./image-assets.js";
 import { GenerationError, stream } from "./image-stream.js";
-import { errorMessage, requestJSON } from "./request.js";
+import { errorMessage, NetworkError, requestJSON } from "./request.js";
 import { ImageAdjustmentKeys, adjustImageTones, drawEditedImage, imageFrame, imageAdjustments, hasImageAdjustments } from "./image-transform.js";
 import { fitCropAspect, resizeCrop } from "./crop-geometry.js";
 import { EditHistory } from "./edit-history.js";
@@ -24,6 +24,7 @@ import { connectDB, load, store, loadJobs, persistJobs, importAsset, isAssetId, 
 
 const MaxImages = 4,
 	RetryDelay = 3000,
+	StreamGrace = 15000,
 	UsageTypes = ["daily", "weekly", "monthly", "total"],
 	UsageLabels = {
 		daily: { short: "D", tooltip: "Usage today" },
@@ -255,9 +256,9 @@ function calculateAspectRatio(width, height) {
 function saveJobs() {
 	document.title = executions.size ? "paws *" : "paws";
 
-	persistJobs(jobs).catch(reportStorageError);
-
 	gallery?.schedule();
+
+	return persistJobs(jobs).catch(reportStorageError);
 }
 
 function reportStorageError(error) {
@@ -1523,6 +1524,8 @@ function createAutoRetries(execution) {
 
 	select.addEventListener("change", () => {
 		execution.remaining = Number(select.value);
+
+		sessionStorage.setItem(execution.streamKey, select.value);
 	});
 
 	return select;
@@ -1961,6 +1964,7 @@ function setupJobUI(ui, job) {
 
 		executions.get(job.id)?.controller.abort();
 		executions.delete(job.id);
+		forgetStream(job);
 
 		if (cropJob === job) {
 			closeCropModal();
@@ -2159,6 +2163,14 @@ async function waitForRetry(execution) {
 	return elapsed;
 }
 
+function forgetStream(job) {
+	if (job.streamKey) {
+		sessionStorage.removeItem(job.streamKey);
+
+		delete job.streamKey;
+	}
+}
+
 async function startGenerationJob(retryJob = null) {
 	if (!retryJob && $generateBtn.disabled) {
 		return;
@@ -2178,6 +2190,8 @@ async function startGenerationJob(retryJob = null) {
 		job = retryJob;
 
 		job.retryCount = (job.retryCount ?? 0) + 1;
+
+		forgetStream(job);
 
 		delete job.originalResult;
 		delete job.crop;
@@ -2211,27 +2225,48 @@ async function startGenerationJob(retryJob = null) {
 		jobs.unshift(job);
 	}
 
+	return executeGeneration(job);
+}
+
+async function executeGeneration(job) {
 	const controller = new AbortController(),
-		execution = { controller: controller, remaining: 0 },
+		execution = {
+			controller: controller,
+			streamKey: job.streamKey,
+			// Reload the retry budget in this tab only, even when another tab joins the stream.
+			remaining: job.streamKey ? Number(sessionStorage.getItem(job.streamKey)) : 0,
+		},
 		isCurrent = () => executions.get(job.id) === execution && !controller.signal.aborted;
 
 	executions.set(job.id, execution);
 
 	while (isCurrent()) {
-		job.status = "pending";
-		job.result = null;
-		job.error = null;
-		job.cost = null;
-		job.startedAt = Date.now();
-		job.duration = null;
-		job.finishedAt = null;
+		const resume = Boolean(job.streamKey);
 
-		saveJobs();
+		if (!resume) {
+			job.status = "pending";
+			job.result = null;
+			job.error = null;
+			job.cost = null;
+			job.startedAt = Date.now();
+			job.duration = null;
+			job.finishedAt = null;
+			job.streamKey = crypto.randomUUID();
+
+			execution.streamKey = job.streamKey;
+
+			if (execution.remaining) {
+				sessionStorage.setItem(job.streamKey, String(execution.remaining));
+			}
+
+			// Store the recovery key before submitting a paid request.
+			await saveJobs();
+		}
 
 		let retry = false;
 
 		try {
-			await runGenerationAttempt(job, controller.signal, isCurrent);
+			await runGenerationAttempt(job, controller.signal, isCurrent, resume);
 
 			if (!isCurrent()) {
 				return;
@@ -2239,6 +2274,8 @@ async function startGenerationJob(retryJob = null) {
 
 			job.status = "done";
 			job.finishedAt = Date.now();
+
+			forgetStream(job);
 
 			fetchUsage();
 		} catch (error) {
@@ -2248,6 +2285,11 @@ async function startGenerationJob(retryJob = null) {
 
 			job.status = "errored";
 			job.error = errorMessage(error);
+
+			// Reload can interrupt the reader before pagehide. Keep the key for the next page.
+			if (!(error instanceof NetworkError) && error?.name !== "AbortError") {
+				forgetStream(job);
+			}
 
 			retry = error instanceof GenerationError && execution.remaining > 0;
 		}
@@ -2286,11 +2328,29 @@ async function startGenerationJob(retryJob = null) {
 	}
 }
 
-async function runGenerationAttempt(job, signal, isCurrent) {
-	const releases = job.payload.images.map(retainAsset);
+async function runGenerationAttempt(job, signal, isCurrent, resume) {
+	const releases = job.payload.images.map(retainAsset),
+		headers = { "X-Paws-Stream": job.streamKey },
+		cancel = () => fetch("/-/image", {
+			method: "DELETE",
+			headers: headers,
+			keepalive: true,
+		}).catch(() => { });
 
 	try {
-		await stream("/-/image", await prepareGenerationRequest(job, signal, releases), async chunk => {
+		signal.throwIfAborted();
+		signal.addEventListener("abort", cancel, { once: true });
+
+		if (!resume) {
+			headers["Content-Type"] = "application/json";
+		}
+
+		await stream("/-/image", {
+			method: resume ? "GET" : "POST",
+			headers: headers,
+			body: resume ? undefined : await prepareGenerationBody(job, signal, releases),
+			signal: signal,
+		}, async chunk => {
 			if (!isCurrent()) {
 				return;
 			}
@@ -2309,6 +2369,8 @@ async function runGenerationAttempt(job, signal, isCurrent) {
 				job.result = id;
 			} else if (chunk.type === "usage") {
 				job.cost = chunk.data;
+			} else {
+				return;
 			}
 
 			saveJobs();
@@ -2320,13 +2382,15 @@ async function runGenerationAttempt(job, signal, isCurrent) {
 			throw new GenerationError("The provider returned no image. Try a different prompt or model.");
 		}
 	} finally {
+		signal.removeEventListener("abort", cancel);
+
 		for (const release of releases) {
 			release();
 		}
 	}
 }
 
-async function prepareGenerationRequest(job, signal, releases) {
+async function prepareGenerationBody(job, signal, releases) {
 	// Base64 exists only while preparing/submitting the request, never throughout generation.
 	const images = [];
 
@@ -2339,15 +2403,10 @@ async function prepareGenerationRequest(job, signal, releases) {
 
 	signal.throwIfAborted();
 
-	return {
-		method: "POST",
-		headers: { "Content-Type": "application/json" },
-		body: JSON.stringify({
-			...job.payload,
-			images: images
-		}),
-		signal: signal,
-	};
+	return JSON.stringify({
+		...job.payload,
+		images: images,
+	});
 }
 
 async function fetchUsage() {
@@ -2398,6 +2457,14 @@ async function loadData() {
 			$authentication.classList.add("open");
 
 			return;
+		}
+
+		for (const job of jobs) {
+			if (job.status === "pending" && job.streamKey && !executions.has(job.id)) {
+				executeGeneration(job);
+
+				gallery.invalidate(job.id);
+			}
 		}
 
 		if (!Array.isArray(data.models) || !data.models.length) {
@@ -2737,8 +2804,28 @@ document.addEventListener("dragend", () => {
 
 window.addEventListener("blur", clearPageDragOver);
 
+// Some browsers deliver beforeunload before they announce a browser-initiated reload.
+let reloadIntent = null;
+
+window.addEventListener("keydown", event => {
+	const shortcut = event.key === "F5" || ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "r");
+
+	reloadIntent = event.isTrusted && !event.altKey && shortcut ? event : null;
+});
+
+window.navigation?.addEventListener("navigate", event => {
+	reloadIntent = event.navigationType === "reload" ? event : null;
+});
+
 window.addEventListener("beforeunload", event => {
+	const intent = reloadIntent;
+	reloadIntent = null;
+
 	if (!executions.size) {
+		return;
+	}
+
+	if (intent && !intent.defaultPrevented && !intent.signal?.aborted && performance.now() - intent.timeStamp < 1000) {
 		return;
 	}
 
@@ -3394,14 +3481,21 @@ if (referenceImages.length > 0) {
 	renderReferenceImages();
 }
 
-await loadData();
-
 for (const job of jobs) {
-	if (job.status === "pending") {
+	if (job.status === "errored" && job.streamKey) {
+		if (Date.now() - (job.startedAt + job.duration) < StreamGrace) {
+			job.status = "pending";
+			job.error = null;
+			job.duration = null;
+		} else {
+			forgetStream(job);
+		}
+	}
+
+	if (job.status === "pending" && !job.streamKey) {
 		job.status = "errored";
 		job.error = "The page reloaded before generation finished. Retry to start again.";
 	}
-
 }
 
 gallery = new Gallery($grid, () => jobs, job => {
@@ -3412,6 +3506,7 @@ gallery = new Gallery($grid, () => jobs, job => {
 	return ui;
 });
 
+await loadData();
 saveJobs();
 
 function normalizePresetOrder() {

@@ -63,6 +63,8 @@ func main() {
 		gr.Get("/-/usage", HandleUsage)
 
 		gr.Post("/-/image", HandleImage)
+		gr.Get("/-/image", HandleResumeImage)
+		gr.Delete("/-/image", HandleCancelImage)
 		gr.Post("/-/dump", HandleDump)
 
 		gr.Post("/-/cost", HandleImageEstimate)
