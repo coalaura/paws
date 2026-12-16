@@ -53,7 +53,10 @@
 				</div>
 
 				<div class="form-group">
-					<label for="model">Model</label>
+					<div class="label-row">
+						<label for="model">Model</label>
+						<span id="model-eta" title="Estimated from image generation times over the last 30 minutes"></span>
+					</div>
 
 					<select id="model" data-searchable></select>
 					<div id="model-error" class="inline-error" role="alert"></div>

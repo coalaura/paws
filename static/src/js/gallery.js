@@ -24,7 +24,7 @@ export class Gallery {
 		this.timer = setInterval(() => {
 			for (const entry of this.mounted.values()) {
 				if (entry.job.status === "pending") {
-					entry.ui.$timer.textContent = `${Math.floor((Date.now() - entry.job.startedAt) / 1000)}s`;
+					entry.ui.updateTimer();
 				}
 			}
 		}, 1000);

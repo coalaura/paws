@@ -23,6 +23,7 @@ type Model struct {
 	ID      string        `json:"id"`
 	Created int64         `json:"created"`
 	Name    string        `json:"name"`
+	ETAMs   int64         `json:"eta_ms,omitempty"`
 	Pricing *ImagePricing `json:"pricing,omitempty"`
 	Author  string        `json:"author,omitempty"`
 	Options ModelOptions  `json:"options"`
@@ -160,7 +161,7 @@ func LoadModels() error {
 		newMap[m.ID] = m
 	}
 
-	loadImagePricing(newList)
+	loadModelDetails(newList)
 
 	log.Printf("Loaded %d models\n", len(newList))
 
@@ -172,6 +173,82 @@ func LoadModels() error {
 	modelMx.Unlock()
 
 	return nil
+}
+
+func loadModelDetails(models []*Model) {
+	client := OpenRouterClient()
+
+	refreshContext, stopRefresh := context.WithTimeout(context.Background(), 30*time.Second)
+	defer stopRefresh()
+
+	queue := make(chan func(context.Context))
+
+	var workers sync.WaitGroup
+
+	for range 4 {
+		workers.Go(func() {
+			for load := range queue {
+				ctx, cancel := context.WithTimeout(refreshContext, 10*time.Second)
+
+				load(ctx)
+				cancel()
+			}
+		})
+	}
+
+	for _, model := range models {
+		queue <- func(ctx context.Context) {
+			loadImagePricing(ctx, client, model)
+		}
+	}
+
+	for _, model := range models {
+		queue <- func(ctx context.Context) {
+			endpoints, err := client.GetModelEndpoints(ctx, model.ID)
+			if err != nil {
+				log.Warnf("Generation timing for %s: %v\n", model.ID, err)
+
+				return
+			}
+
+			model.ETAMs = imageGenerationETA(endpoints.Endpoints)
+		}
+	}
+
+	close(queue)
+	workers.Wait()
+}
+
+func imageGenerationETA(endpoints []openingrouter.ModelEndpoint) int64 {
+	// OpenRouter provides percentiles, so weight typical latency by endpoint traffic.
+	var (
+		total  float64
+		weight float64
+	)
+
+	for index := range endpoints {
+		stats := endpoints[index].PerfLast30mByWorkload[openingrouter.WorkloadTypeImageGeneration]
+		if stats.Latency == nil || stats.Latency.P50 <= 0 {
+			continue
+		}
+
+		requests := 1
+
+		if stats.RequestCount != nil {
+			requests = *stats.RequestCount
+		}
+
+		if requests > 0 {
+			total += stats.Latency.P50 * float64(requests)
+			weight += float64(requests)
+		}
+	}
+
+	if weight == 0 {
+		return 0
+	}
+
+	return int64(total / weight)
 }
 
 func HasModelListChanged(list []openingrouter.FrontendModel) bool {

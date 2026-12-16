@@ -7,8 +7,6 @@ import (
 	"net/http"
 	"slices"
 	"strings"
-	"sync"
-	"time"
 
 	"github.com/coalaura/openingrouter"
 )
@@ -31,49 +29,22 @@ type ImagePriceEndpoints struct {
 	Endpoints []ImagePriceEndpoint `json:"endpoints"`
 }
 
-func loadImagePricing(models []*Model) {
-	client := OpenRouterClient()
+func loadImagePricing(ctx context.Context, client *openingrouter.Client, model *Model) {
+	endpoints, err := fetchImagePricing(ctx, client, model.ID)
+	if err != nil {
+		previous := GetModel(model.ID)
+		if previous != nil {
+			model.PriceEndpoints = previous.PriceEndpoints
+		}
 
-	refreshContext, stopRefresh := context.WithTimeout(context.Background(), 30*time.Second)
-	defer stopRefresh()
+		model.PricingStale = true
 
-	queue := make(chan *Model)
-
-	var workers sync.WaitGroup
-
-	for range 4 {
-		workers.Go(func() {
-			for model := range queue {
-				ctx, cancel := context.WithTimeout(refreshContext, 10*time.Second)
-
-				endpoints, err := fetchImagePricing(ctx, client, model.ID)
-
-				cancel()
-
-				if err != nil {
-					previous := GetModel(model.ID)
-					if previous != nil {
-						model.PriceEndpoints = previous.PriceEndpoints
-					}
-
-					model.PricingStale = true
-
-					log.Warnf("Pricing for %s: %v\n", model.ID, err)
-				} else {
-					model.PriceEndpoints = endpoints
-				}
-
-				model.Pricing = imagePricingBadges(model)
-			}
-		})
+		log.Warnf("Pricing for %s: %v\n", model.ID, err)
+	} else {
+		model.PriceEndpoints = endpoints
 	}
 
-	for _, model := range models {
-		queue <- model
-	}
-
-	close(queue)
-	workers.Wait()
+	model.Pricing = imagePricingBadges(model)
 }
 
 func fetchImagePricing(ctx context.Context, client *openingrouter.Client, model string) ([]ImagePriceEndpoint, error) {

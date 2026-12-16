@@ -275,6 +275,12 @@ label {
 	align-items: flex-end;
 }
 
+#model-eta {
+	font-size: 12px;
+	color: var(--c-subtext1);
+	font-variant-numeric: tabular-nums;
+}
+
 .toggle-label {
 	display: flex;
 	align-items: center;
@@ -2103,6 +2109,49 @@ body.drag-over::after {
 	z-index: 10;
 }
 
+.generation-progress {
+	z-index: 10;
+	flex: 1;
+	display: grid;
+	align-content: center;
+	align-self: center;
+	padding-top: 44px;
+	pointer-events: none;
+	gap: 8px;
+	width: min(60%, 180px);
+	font-size: 12px;
+	font-weight: 500;
+	font-variant-numeric: tabular-nums;
+	text-align: center;
+	text-shadow: 0 1px 3px var(--c-crust);
+	color: var(--c-mauve);
+}
+
+.generation-progress.overdue {
+	color: var(--c-yellow);
+}
+
+.generation-progress .spinner {
+	position: static;
+	justify-self: center;
+}
+
+.generation-track {
+	height: 5px;
+	border-radius: 4px;
+	overflow: hidden;
+	background: var(--c-surface1);
+}
+
+.generation-track span {
+	display: block;
+	height: 100%;
+	background: currentColor;
+	transform-origin: left;
+	transform: scaleX(1);
+	transition: transform var(--eta) linear var(--delay);
+}
+
 .job-meta {
 	position: absolute;
 	bottom: 0;
@@ -2126,9 +2175,13 @@ body.drag-over::after {
 	opacity: 1;
 }
 
+.generation-progress + .job-meta,
 .job-card.errored .job-meta {
 	position: relative;
 	flex: none;
+}
+
+.job-card.errored .job-meta {
 	padding: 10px 24px 12px 16px;
 	border-top: 1px solid var(--c-surface0);
 	background: none;
@@ -2508,6 +2561,18 @@ body.drag-over::after {
 	.job-menu.open {
 		opacity: 0;
 		transform: translateY(-4px);
+	}
+}
+
+@starting-style {
+	.generation-track span {
+		transform: scaleX(0);
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.generation-track span {
+		transition-timing-function: steps(var(--seconds));
 	}
 }
 

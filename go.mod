@@ -3,7 +3,7 @@ module paws
 go 1.27
 
 require (
-	github.com/coalaura/openingrouter v1.1.12
+	github.com/coalaura/openingrouter v1.1.13
 	github.com/coalaura/plain v1.6.8
 	github.com/go-chi/chi/v5 v5.5.0
 	github.com/goccy/go-yaml v1.19.2

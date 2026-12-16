@@ -59,6 +59,7 @@ const $loader = document.getElementById("global-loader"),
 	$generateBtn = document.getElementById("generate-btn"),
 	$grid = document.getElementById("grid"),
 	$model = document.getElementById("model"),
+	$modelETA = document.getElementById("model-eta"),
 	$resolution = document.getElementById("resolution"),
 	$aspectRatio = document.getElementById("aspect-ratio"),
 	$quality = document.getElementById("quality"),
@@ -244,6 +245,10 @@ function formatDuration(ms) {
 	}
 
 	return `${minutes}m ${seconds}s`;
+}
+
+function modelETA(model) {
+	return model?.eta_ms > 0 ? Math.ceil(model.eta_ms / 1000) * 1000 : 0;
 }
 
 function calculateAspectRatio(width, height) {
@@ -954,7 +959,10 @@ function updateAvailableOptions() {
 		return;
 	}
 
-	const selectedModel = modelsData.find(mdl => mdl.id === $model.value);
+	const selectedModel = modelsData.find(mdl => mdl.id === $model.value),
+		eta = modelETA(selectedModel);
+
+	$modelETA.textContent = eta ? `ETA ~${formatDuration(eta)}` : "";
 
 	if (!selectedModel) {
 		return;
@@ -1531,9 +1539,54 @@ function createAutoRetries(execution) {
 	return select;
 }
 
+function createGenerationProgress(card, eta, startedAt) {
+	const progress = document.createElement("div");
+
+	progress.className = "generation-progress";
+
+	card.appendChild(progress);
+
+	if (!eta) {
+		const spinner = document.createElement("div");
+
+		spinner.className = "spinner";
+		progress.appendChild(spinner);
+
+		return;
+	}
+
+	const label = document.createElement("span"),
+		bar = document.createElement("div");
+
+	bar.className = "generation-track";
+	bar.style.setProperty("--eta", `${eta}ms`);
+	bar.style.setProperty("--delay", `${Math.min(0, startedAt - Date.now())}ms`);
+	bar.style.setProperty("--seconds", eta / 1000);
+	bar.setAttribute("role", "progressbar");
+	bar.setAttribute("aria-valuemax", eta);
+	bar.setAttribute("aria-label", "Time elapsed against estimated generation time");
+
+	bar.appendChild(document.createElement("span"));
+	progress.append(label, bar);
+
+	return elapsed => {
+		const remaining = eta - Math.floor(elapsed / 1000) * 1000;
+
+		progress.classList.toggle("overdue", remaining <= 0);
+		bar.setAttribute("aria-valuenow", Math.min(elapsed, eta));
+
+		if (remaining > 0) {
+			label.textContent = `~${formatDuration(remaining)} left`;
+		} else {
+			label.textContent = remaining === 0 ? "Still generating" : `${formatDuration(-remaining)} over estimate`;
+		}
+	};
+}
+
 function createJobDOM(job) {
 	const card = document.createElement("div"),
 		execution = executions.get(job.id),
+		selectedModel = modelsData.find(mdl => mdl.id === job.payload.model),
 		promptText = job.payload.prompt,
 		refs = job.payload.images || [],
 		isTemplate = Boolean(job.templateSlots?.length);
@@ -1733,6 +1786,9 @@ function createJobDOM(job) {
 	actions.appendChild(dlBtn);
 
 	imgContainer.appendChild(img);
+	card.appendChild(imgContainer);
+
+	let updateProgress;
 
 	if (execution?.cancelRetry) {
 		const cancel = document.createElement("button");
@@ -1747,11 +1803,7 @@ function createJobDOM(job) {
 
 		actions.appendChild(cancel);
 	} else if (execution) {
-		const spinner = document.createElement("div");
-
-		spinner.className = "spinner";
-
-		imgContainer.appendChild(spinner);
+		updateProgress = createGenerationProgress(card, modelETA(selectedModel), job.startedAt);
 		actions.appendChild(createAutoRetries(execution));
 	}
 
@@ -1838,8 +1890,7 @@ function createJobDOM(job) {
 		meta.appendChild(refsDiv);
 	}
 
-	const selectedModel = modelsData.find(mdl => mdl.id === job.payload.model),
-		modelName = selectedModel?.name || job.payload.model,
+	const modelName = selectedModel?.name || job.payload.model,
 		modelAuthor = selectedModel?.author;
 
 	const modelIndicator = document.createElement("div");
@@ -1865,10 +1916,17 @@ function createJobDOM(job) {
 
 	timerBadge.className = "job-timer meta-timer";
 
+	function updateTimer() {
+		const elapsed = Math.max(0, Date.now() - job.startedAt);
+
+		timerBadge.textContent = formatDuration(elapsed);
+		updateProgress?.(elapsed);
+	}
+
 	if (job.duration) {
 		timerBadge.textContent = formatDuration(job.duration);
 	} else if (job.startedAt && job.status === "pending") {
-		timerBadge.textContent = formatDuration(Date.now() - job.startedAt);
+		updateTimer();
 	} else {
 		timerBadge.classList.add("hidden");
 	}
@@ -1906,8 +1964,6 @@ function createJobDOM(job) {
 	meta.appendChild(promptDiv);
 	meta.appendChild(moveIndicator);
 
-	card.appendChild(imgContainer);
-
 	if (job.status === "errored") {
 		const error = document.createElement("div"),
 			heading = document.createElement("strong"),
@@ -1944,7 +2000,7 @@ function createJobDOM(job) {
 		copyPromptItem: copyPromptItem,
 		$img: img,
 		$cost: costBadge,
-		$timer: timerBadge,
+		updateTimer: updateTimer,
 	};
 }
 
