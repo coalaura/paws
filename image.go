@@ -152,17 +152,7 @@ func HandleDump(w http.ResponseWriter, r *http.Request) {
 }
 
 func HandleImage(w http.ResponseWriter, r *http.Request) {
-	debug("parsing image")
-
-	request, err := ParseChatRequest(r)
-	if err != nil {
-		RespondJson(w, http.StatusBadRequest, map[string]any{
-			"error": err.Error(),
-		})
-
-		return
-	}
-
+	// A reconnect can arrive while the reference images are still uploading.
 	stream := startImageStream(r.Header.Get(streamHeader))
 	if stream == nil {
 		RespondJson(w, http.StatusConflict, map[string]any{"error": "Invalid or duplicate stream key."})
@@ -170,11 +160,22 @@ func HandleImage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	dump("image.json", request)
+	defer stream.detach()
 
-	go stream.generate(request)
+	debug("parsing image")
 
-	stream.serve(w, r)
+	request, err := ParseChatRequest(r)
+	if err != nil {
+		stream.reject(err)
+
+		RespondJson(w, http.StatusBadRequest, map[string]any{
+			"error": err.Error(),
+		})
+
+		return
+	}
+
+	stream.serve(w, r, request)
 }
 
 func RunCompletion(ctx context.Context, response *imageStream, request *openingrouter.ImageGenerationRequest) error {

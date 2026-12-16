@@ -39,6 +39,8 @@ func (s *imageStream) generate(request *openingrouter.ImageGenerationRequest) {
 		}
 	}()
 
+	dump("image.json", request)
+
 	err := RunCompletion(s.ctx, s, request)
 	if err != nil {
 		s.publish(NewChunk(ChunkError, err))
@@ -47,6 +49,19 @@ func (s *imageStream) generate(request *openingrouter.ImageGenerationRequest) {
 	}
 
 	s.publish(NewChunk(ChunkEnd, nil))
+}
+
+func (s *imageStream) reject(err error) {
+	streamMx.Lock()
+
+	if streams[s.key] == s {
+		delete(streams, s.key)
+	}
+
+	streamMx.Unlock()
+
+	// Readers that joined during the upload already have a streaming response.
+	s.publish(NewChunk(ChunkError, err))
 }
 
 func (s *imageStream) publish(chunk *Chunk) {
@@ -66,12 +81,16 @@ func (s *imageStream) publish(chunk *Chunk) {
 	s.changed = make(chan struct{})
 }
 
-func (s *imageStream) serve(w http.ResponseWriter, r *http.Request) {
-	defer s.detach()
-
+func (s *imageStream) serve(w http.ResponseWriter, r *http.Request, request *openingrouter.ImageGenerationRequest) {
 	response := NewStream(w, r.Context())
 
 	err := response.WriteChunk(NewChunk(ChunkStart, nil))
+
+	// Flush first, but keep a resumable generation alive if the POST reader left.
+	if request != nil && (err == nil || s.key != "") && s.ctx.Err() == nil {
+		go s.generate(request)
+	}
+
 	if err != nil {
 		return
 	}
@@ -124,7 +143,7 @@ func (s *imageStream) detach() {
 		return
 	}
 
-	if s.key == "" {
+	if streams[s.key] != s {
 		s.cancel()
 
 		return
@@ -197,7 +216,9 @@ func HandleResumeImage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	stream.serve(w, r)
+	defer stream.detach()
+
+	stream.serve(w, r, nil)
 }
 
 func HandleCancelImage(w http.ResponseWriter, r *http.Request) {

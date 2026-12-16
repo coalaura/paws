@@ -138,6 +138,11 @@ server {
         proxy_pass       http://127.0.0.1:3443;
         proxy_set_header X-Forwarded-For $remote_addr;
         proxy_set_header Host            $host;
+
+        # Forward uploads and stream acknowledgements as they arrive.
+        proxy_http_version 1.1;
+        proxy_request_buffering off;
+        proxy_buffering off;
     }
 
     ssl_certificate /path/to/cert.pem;

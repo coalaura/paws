@@ -112,7 +112,7 @@ func GetFreeBuffer() *bytes.Buffer {
 
 func NewStream(w http.ResponseWriter, ctx context.Context) *Stream {
 	w.Header().Set("Content-Type", "application/x-paws-stream")
-	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Cache-Control", "no-store, no-transform")
 	w.Header().Set("X-Accel-Buffering", "no")
 
 	return &Stream{
