@@ -15,7 +15,7 @@ import { dropdown } from "./dropdown.js";
 import { Gallery } from "./gallery.js";
 import { editTemplate } from "./templates.js";
 import { bindImage, bindResponsiveImage, releaseImage, releaseImages, acquireImage, imageDataURL } from "./image-assets.js";
-import { stream } from "./image-stream.js";
+import { GenerationError, stream } from "./image-stream.js";
 import { errorMessage, requestJSON } from "./request.js";
 import { ImageAdjustmentKeys, adjustImageTones, drawEditedImage, imageFrame, imageAdjustments, hasImageAdjustments } from "./image-transform.js";
 import { fitCropAspect, resizeCrop } from "./crop-geometry.js";
@@ -23,6 +23,7 @@ import { EditHistory } from "./edit-history.js";
 import { connectDB, load, store, loadJobs, persistJobs, importAsset, isAssetId, deriveAsset, assetInfo, retainAsset } from "./storage.js";
 
 const MaxImages = 4,
+	RetryDelay = 3000,
 	UsageTypes = ["daily", "weekly", "monthly", "total"],
 	UsageLabels = {
 		daily: { short: "D", tooltip: "Usage today" },
@@ -252,7 +253,7 @@ function calculateAspectRatio(width, height) {
 }
 
 function saveJobs() {
-	document.title = jobs.some(job => job.status === "pending") ? `paws *` : "paws";
+	document.title = executions.size ? "paws *" : "paws";
 
 	persistJobs(jobs).catch(reportStorageError);
 
@@ -1505,8 +1506,29 @@ function loadSettings(job) {
 	$refImagesContainer.querySelector(".replace-ref-btn")?.focus();
 }
 
+function createAutoRetries(execution) {
+	const select = document.createElement("select");
+
+	select.className = "auto-retries";
+	select.title = "Auto-retries left for this generation. HTTP and network errors stop immediately.";
+	select.setAttribute("aria-label", "Auto-retries left");
+
+	for (let count = 0; count <= 10; count++) {
+		select.add(new Option(String(count), String(count)));
+	}
+
+	select.value = String(execution.remaining);
+
+	select.addEventListener("change", () => {
+		execution.remaining = Number(select.value);
+	});
+
+	return select;
+}
+
 function createJobDOM(job) {
 	const card = document.createElement("div"),
+		execution = executions.get(job.id),
 		promptText = job.payload.prompt,
 		refs = job.payload.images || [],
 		isTemplate = Boolean(job.templateSlots?.length);
@@ -1538,14 +1560,6 @@ function createJobDOM(job) {
 		} else {
 			img.classList.add("blurred");
 		}
-	}
-
-	const spinner = document.createElement("div");
-
-	spinner.className = "spinner";
-
-	if (job.status !== "pending") {
-		spinner.classList.add("hidden");
 	}
 
 	const actions = document.createElement("div");
@@ -1613,7 +1627,7 @@ function createJobDOM(job) {
 
 	retryBtn.className = "action-btn";
 
-	if (job.status === "pending") {
+	if (execution) {
 		retryBtn.classList.add("hidden");
 	}
 
@@ -1714,7 +1728,28 @@ function createJobDOM(job) {
 	actions.appendChild(dlBtn);
 
 	imgContainer.appendChild(img);
-	imgContainer.appendChild(spinner);
+
+	if (execution?.cancelRetry) {
+		const cancel = document.createElement("button");
+
+		cancel.type = "button";
+		cancel.className = "action-btn cancel-retry";
+		cancel.title = "Cancel auto-retry";
+		cancel.setAttribute("aria-label", cancel.title);
+		cancel.style.setProperty("--retry-duration", `${RetryDelay}ms`);
+		cancel.style.setProperty("--retry-delay", `${execution.retryStartedAt - performance.now()}ms`);
+		cancel.addEventListener("click", execution.cancelRetry);
+
+		actions.appendChild(cancel);
+	} else if (execution) {
+		const spinner = document.createElement("div");
+
+		spinner.className = "spinner";
+
+		imgContainer.appendChild(spinner);
+		actions.appendChild(createAutoRetries(execution));
+	}
+
 	imgContainer.appendChild(actions);
 
 	const indicators = document.createElement("div"),
@@ -1874,7 +1909,7 @@ function createJobDOM(job) {
 			message = document.createElement("div");
 
 		error.className = "job-error";
-		heading.textContent = "Generation failed";
+		heading.textContent = execution?.cancelRetry ? "Retry pending" : "Generation failed";
 
 		message.className = "job-error-message";
 		message.tabIndex = 0;
@@ -1903,7 +1938,6 @@ function createJobDOM(job) {
 		loadSettingsItem: loadSettingsItem,
 		copyPromptItem: copyPromptItem,
 		$img: img,
-		$spinner: spinner,
 		$cost: costBadge,
 		$timer: timerBadge,
 	};
@@ -1923,7 +1957,7 @@ function setupJobUI(ui, job) {
 			return;
 		}
 
-		executions.get(job.id)?.abort();
+		executions.get(job.id)?.controller.abort();
 		executions.delete(job.id);
 
 		if (cropJob === job) {
@@ -2099,6 +2133,30 @@ function setupJobUI(ui, job) {
 	});
 }
 
+async function waitForRetry(execution) {
+	const signal = execution.controller.signal;
+
+	execution.retryStartedAt = performance.now();
+
+	const elapsed = await new Promise(resolve => {
+		const timer = setTimeout(() => resolve(true), RetryDelay);
+
+		execution.cancelRetry = () => {
+			clearTimeout(timer);
+			resolve(false);
+		};
+
+		signal.addEventListener("abort", execution.cancelRetry, { once: true });
+	});
+
+	signal.removeEventListener("abort", execution.cancelRetry);
+
+	execution.cancelRetry = null;
+	execution.retryStartedAt = null;
+
+	return elapsed;
+}
+
 async function startGenerationJob(retryJob = null) {
 	if (!retryJob && $generateBtn.disabled) {
 		return;
@@ -2107,7 +2165,7 @@ async function startGenerationJob(retryJob = null) {
 	let job;
 
 	if (retryJob) {
-		executions.get(retryJob.id)?.abort();
+		executions.get(retryJob.id)?.controller.abort();
 
 		if (cropJob === retryJob) {
 			closeCropModal();
@@ -2118,8 +2176,6 @@ async function startGenerationJob(retryJob = null) {
 		job = retryJob;
 
 		job.retryCount = (job.retryCount ?? 0) + 1;
-		job.status = "pending";
-		job.result = null;
 
 		delete job.originalResult;
 		delete job.crop;
@@ -2127,12 +2183,6 @@ async function startGenerationJob(retryJob = null) {
 		for (const key of ImageAdjustmentKeys) {
 			delete job[key];
 		}
-
-		job.error = null;
-		job.cost = null;
-		job.startedAt = Date.now();
-		job.duration = null;
-		job.finishedAt = null;
 	} else {
 		const payload = {
 			model: $model.value,
@@ -2154,23 +2204,88 @@ async function startGenerationJob(retryJob = null) {
 			id: crypto.randomUUID(),
 			referenceResolution: Number($maxRefResolution.value),
 			payload: payload,
-			status: "pending",
-			result: null,
-			error: null,
-			startedAt: Date.now(),
 		};
 
 		jobs.unshift(job);
 	}
 
-	saveJobs();
-
 	const controller = new AbortController(),
-		signal = controller.signal,
-		isCurrent = () => executions.get(job.id) === controller && !signal.aborted,
-		releases = job.payload.images.map(retainAsset);
+		execution = { controller: controller, remaining: 0 },
+		isCurrent = () => executions.get(job.id) === execution && !controller.signal.aborted;
 
-	executions.set(job.id, controller);
+	executions.set(job.id, execution);
+
+	while (isCurrent()) {
+		job.status = "pending";
+		job.result = null;
+		job.error = null;
+		job.cost = null;
+		job.startedAt = Date.now();
+		job.duration = null;
+		job.finishedAt = null;
+
+		saveJobs();
+
+		let retry = false;
+
+		try {
+			await runGenerationAttempt(job, controller.signal, isCurrent);
+
+			if (!isCurrent()) {
+				return;
+			}
+
+			job.status = "done";
+			job.finishedAt = Date.now();
+
+			fetchUsage();
+		} catch (error) {
+			if (!isCurrent()) {
+				return;
+			}
+
+			job.status = "errored";
+			job.error = errorMessage(error);
+
+			retry = error instanceof GenerationError && execution.remaining > 0;
+		}
+
+		job.duration = Date.now() - job.startedAt;
+
+		if (retry) {
+			const waiting = waitForRetry(execution);
+
+			saveJobs();
+			gallery.invalidate(job.id);
+
+			const elapsed = await waiting;
+
+			if (!isCurrent()) {
+				return;
+			}
+
+			if (elapsed && execution.remaining > 0) {
+				execution.remaining--;
+				job.retryCount = (job.retryCount ?? 0) + 1;
+
+				gallery.invalidate(job.id);
+
+				continue;
+			}
+		}
+
+		executions.delete(job.id);
+
+		saveJobs();
+
+		gallery.invalidate(job.id);
+
+		return;
+	}
+}
+
+async function runGenerationAttempt(job, signal, isCurrent) {
+	const releases = job.payload.images.map(retainAsset);
 
 	try {
 		await stream("/-/image", await prepareGenerationRequest(job, signal, releases), async chunk => {
@@ -2180,7 +2295,7 @@ async function startGenerationJob(retryJob = null) {
 
 			if (chunk.type === "image") {
 				if (!(chunk.data?.bytes instanceof Uint8Array) || !chunk.data.bytes.length || !/^image\/(png|jpeg|webp|gif|avif)$/.test(chunk.data.mime)) {
-					throw new Error("The provider returned an empty or unsupported image. Try another model.");
+					throw new GenerationError("The provider returned an empty or unsupported image. Try another model.");
 				}
 
 				const id = await importAsset(new Blob([chunk.data.bytes], { type: chunk.data.mime }), signal);
@@ -2199,33 +2314,12 @@ async function startGenerationJob(retryJob = null) {
 			gallery.invalidate(job.id);
 		});
 
-		if (isCurrent()) {
-			if (!job.result) {
-				throw new Error("The provider returned no image. Try a different prompt or model.");
-			}
-
-			job.status = "done";
-			job.finishedAt = Date.now();
-
-			fetchUsage();
-		}
-	} catch (error) {
-		if (isCurrent()) {
-			job.status = "errored";
-			job.error = errorMessage(error);
+		if (isCurrent() && !job.result) {
+			throw new GenerationError("The provider returned no image. Try a different prompt or model.");
 		}
 	} finally {
 		for (const release of releases) {
 			release();
-		}
-
-		if (isCurrent()) {
-			job.duration = Date.now() - job.startedAt;
-			executions.delete(job.id);
-
-			saveJobs();
-
-			gallery.invalidate(job.id);
 		}
 	}
 }
@@ -2642,7 +2736,7 @@ document.addEventListener("dragend", () => {
 window.addEventListener("blur", clearPageDragOver);
 
 window.addEventListener("beforeunload", event => {
-	if (!jobs.some(job => job.status === "pending")) {
+	if (!executions.size) {
 		return;
 	}
 

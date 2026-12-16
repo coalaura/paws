@@ -806,8 +806,57 @@ input:focus {
 
 .job-card:hover .job-actions,
 .job-card:focus-within .job-actions,
+.job-actions:has(.auto-retries),
 .job-card.errored .job-actions {
 	opacity: 1;
+}
+
+.auto-retries {
+	height: 28px;
+	padding: 0 2px 0 26px;
+	border: 1px solid var(--c-surface1);
+	border-radius: 2px;
+	background: var(--c-base) url("./icons/retry.svg") 6px center / 16px 16px no-repeat;
+	color: var(--c-mauve);
+	font-family: inherit;
+	font-size: 11px;
+	font-weight: 500;
+	color-scheme: dark;
+	cursor: pointer;
+}
+
+.auto-retries:focus-visible {
+	outline: 2px solid var(--c-lavender);
+}
+
+.action-btn.cancel-retry {
+	position: relative;
+	color: var(--c-mauve);
+}
+
+.action-btn.cancel-retry:hover,
+.action-btn.cancel-retry:focus-visible {
+	background: var(--c-mauve);
+	border-color: var(--c-mauve);
+	color: var(--c-crust);
+}
+
+.cancel-retry::before {
+	content: "";
+	position: absolute;
+	inset: 3px;
+	border-radius: 50%;
+	background: conic-gradient(currentColor var(--retry-angle), var(--c-surface1) 0);
+	mask: radial-gradient(circle, transparent 7.5px, black 8px);
+	animation: retry-countdown var(--retry-duration) linear var(--retry-delay) both;
+}
+
+.cancel-retry::after {
+	content: "";
+	width: 8px;
+	height: 8px;
+	border-radius: 1px;
+	background: currentColor;
 }
 
 .job-indicators {
@@ -2460,6 +2509,22 @@ body.drag-over::after {
 	.job-menu.open {
 		opacity: 0;
 		transform: translateY(-4px);
+	}
+}
+
+@property --retry-angle {
+	syntax: "<angle>";
+	inherits: false;
+	initial-value: 360deg;
+}
+
+@keyframes retry-countdown {
+	from {
+		--retry-angle: 360deg;
+	}
+
+	to {
+		--retry-angle: 0deg;
 	}
 }
 

@@ -5,15 +5,17 @@ const ChunkTypes = ["start", "image", "error", "end", "alive", "usage"],
 	MaxFrameLength = 64 * 1024 * 1024,
 	ImageTooLarge = "The generated image is too large for the 64 MiB stream limit. Try a lower output resolution.";
 
+export class GenerationError extends Error {}
+
 function generationError(data) {
 	const message = errorMessage(data, "The image provider failed without giving a reason. Try again.");
 
 	if (message === "image exceeds frame size limit" || message === "image frame exceeds size limit") {
-		return new Error(ImageTooLarge);
+		return new GenerationError(ImageTooLarge);
 	}
 
 	if (message === "no content returned") {
-		return new Error("The provider returned no image. Try a different prompt or model.");
+		return new GenerationError("The provider returned no image. Try a different prompt or model.");
 	}
 
 	if (/(?:^|code |http[: ]+|status[: ]+)413\b|(?:request|payload|content) (?:entity )?too large/i.test(message)) {
@@ -24,7 +26,16 @@ function generationError(data) {
 		return new Error("The image provider timed out. Try again later.");
 	}
 
-	return new Error(message);
+	// OpeningRouter's HttpError and Go transport errors can arrive inside a successful stream.
+	if (/^http:|^(?:Post|Get) "|\b(?:http|status|code)[: ]+[45]\d{2}\b/i.test(message)) {
+		return new Error(message);
+	}
+
+	if (/\b(?:network error|connection (?:reset|refused|closed)|timeout|timed out|EOF)\b/i.test(message)) {
+		return new Error(message);
+	}
+
+	return new GenerationError(message);
 }
 
 class FrameParser {
