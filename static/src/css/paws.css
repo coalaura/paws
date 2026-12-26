@@ -2041,6 +2041,64 @@ body.drag-over::after {
 	font-size: 10px;
 }
 
+#stitch-references {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(min(100%, 96px), 1fr));
+	gap: 8px;
+	min-width: 0;
+}
+
+#stitch-references button {
+	min-width: 0;
+	padding: 0;
+	overflow: hidden;
+	border: 2px solid var(--c-surface1);
+	border-radius: 4px;
+	background: var(--c-mantle);
+	color: var(--c-subtext1);
+	font: inherit;
+	font-weight: 600;
+	line-height: 26px;
+	cursor: pointer;
+}
+
+#stitch-references button:hover {
+	border-color: var(--c-overlay2);
+}
+
+#stitch-references button[aria-pressed="true"] {
+	border-color: var(--c-mauve);
+	background: var(--c-mauve);
+	color: var(--c-crust);
+}
+
+#stitch-references button[aria-pressed="true"] span::before {
+	content: "\2713  ";
+}
+
+#stitch-references button:focus-visible {
+	outline-offset: 2px;
+}
+
+#stitch-references img {
+	display: block;
+	width: 100%;
+	height: clamp(72px, 12dvh, 108px);
+	object-fit: contain;
+	background: var(--c-crust);
+}
+
+.stitch-guides {
+	min-height: 28px;
+	margin-bottom: 12px;
+	color: var(--c-subtext1);
+}
+
+.stitch-guides input:focus-visible {
+	outline: 2px solid var(--c-lavender);
+	outline-offset: 2px;
+}
+
 .crop-actions {
 	flex-wrap: wrap;
 	border-top: 1px solid var(--c-surface0);

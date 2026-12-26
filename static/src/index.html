@@ -276,6 +276,7 @@
 							<button id="crop-tab-crop" class="crop-tab" role="tab" aria-selected="true" aria-controls="crop-panel-crop">Crop</button>
 							<button id="crop-tab-light" class="crop-tab" role="tab" aria-selected="false" aria-controls="crop-panel-light" tabindex="-1">Light</button>
 							<button id="crop-tab-color" class="crop-tab" role="tab" aria-selected="false" aria-controls="crop-panel-color" tabindex="-1">Color</button>
+							<button id="crop-tab-stitch" class="crop-tab" role="tab" aria-selected="false" aria-controls="crop-panel-stitch" tabindex="-1" hidden>Stitch</button>
 						</div>
 
 						<div id="crop-panel-crop" class="crop-panel" role="tabpanel" aria-labelledby="crop-tab-crop" tabindex="0">
@@ -391,6 +392,26 @@
 								</div>
 							</div>
 							<button class="modal-btn secondary crop-reset-tab" data-reset-tab="color">Reset color</button>
+						</div>
+
+						<div id="crop-panel-stitch" class="crop-panel" role="tabpanel" aria-labelledby="crop-tab-stitch" tabindex="0" hidden>
+							<h3 class="crop-section-title">Stitch into original</h3>
+							<p class="crop-hint">Choose an original to fit the generation into its crop. Select it again to turn stitching off.</p>
+							<div class="crop-aspect">
+								<div id="stitch-references" role="group" aria-label="Original reference"></div>
+								<span id="stitch-status" role="status"></span>
+							</div>
+							<div id="stitch-settings" hidden>
+								<label class="toggle-label stitch-guides"><input id="stitch-guides" type="checkbox" aria-describedby="stitch-guides-hint" />Show seams</label>
+								<p id="stitch-guides-hint" class="crop-hint" hidden>The solid line marks the crop. Shading shows where the images blend, up to the dashed line.</p>
+								<div class="crop-adjustments">
+									<div class="crop-adjustment">
+										<label for="stitch-feather"><span>Feather</span><output id="stitch-feather-value" for="stitch-feather">0%</output></label>
+										<input id="stitch-feather" type="range" min="0" max="50" value="0" aria-describedby="stitch-feather-hint" />
+										<p id="stitch-feather-hint" class="crop-hint">Blend inward from the seams by a percentage of the crop's shorter side. Set to 0% for a hard edge.</p>
+									</div>
+								</div>
+							</div>
 						</div>
 					</div>
 				</div>

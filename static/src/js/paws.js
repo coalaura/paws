@@ -17,7 +17,7 @@ import { editTemplate } from "./templates.js";
 import { bindImage, bindResponsiveImage, releaseImage, releaseImages, acquireImage, imageDataURL } from "./image-assets.js";
 import { GenerationError, stream } from "./image-stream.js";
 import { errorMessage, NetworkError, requestJSON } from "./request.js";
-import { ImageAdjustmentKeys, adjustImageTones, drawEditedImage, imageFrame, imageAdjustments, hasImageAdjustments } from "./image-transform.js";
+import { ImageAdjustmentKeys, drawStitchedImage, renderEditedImage, imageFrame, imageAdjustments, hasImageAdjustments } from "./image-transform.js";
 import { fitCropAspect, resizeCrop } from "./crop-geometry.js";
 import { EditHistory } from "./edit-history.js";
 import { connectDB, load, store, loadJobs, persistJobs, importAsset, isAssetId, deriveAsset, assetInfo, retainAsset } from "./storage.js";
@@ -78,8 +78,17 @@ const $loader = document.getElementById("global-loader"),
 	$cropImage = document.getElementById("crop-image"),
 	$cropSelection = document.getElementById("crop-selection"),
 	$cropTitle = document.getElementById("crop-title"),
-	$cropAdjustmentInputs = $cropModal.querySelectorAll(".crop-adjustments input"),
+	$cropSliders = $cropModal.querySelectorAll(".crop-adjustments input"),
+	$cropAdjustmentInputs = $cropModal.querySelectorAll('.crop-adjustments input[id^="crop-"]'),
 	$cropTabs = $cropModal.querySelectorAll(".crop-tab"),
+	$stitchTab = document.getElementById("crop-tab-stitch"),
+	$stitchReferences = document.getElementById("stitch-references"),
+	$stitchStatus = document.getElementById("stitch-status"),
+	$stitchSettings = document.getElementById("stitch-settings"),
+	$stitchGuides = document.getElementById("stitch-guides"),
+	$stitchGuidesHint = document.getElementById("stitch-guides-hint"),
+	$stitchFeather = document.getElementById("stitch-feather"),
+	$stitchPatch = document.createElement("canvas"),
 	$cropAspectMode = document.getElementById("crop-aspect-mode"),
 	$cropRatioFields = document.getElementById("crop-ratio-fields"),
 	$cropRatioWidth = document.getElementById("crop-ratio-width"),
@@ -162,6 +171,7 @@ let referenceImages = load("referenceImages", []),
 	cropSession = 0,
 	cropController = null,
 	cropSourceImage = null,
+	stitchPreview = null,
 	cropPreviewFrame = 0,
 	cropTrigger = null,
 	cropOriginalRatio = 1,
@@ -563,7 +573,8 @@ function updateCropAspectRatio() {
 
 	$cropRatioFields.hidden = !custom;
 	$cropRatioError.hidden = valid;
-	$applyCropBtn.disabled = !valid || $cropModal.classList.contains("loading");
+
+	updateCropApply();
 
 	if (!valid) {
 		return;
@@ -608,8 +619,10 @@ function stepRangeWithWheel(event) {
 }
 
 function updateCropAdjustments() {
-	for (const input of $cropAdjustmentInputs) {
-		document.getElementById(`${input.id}-value`).value = Number(input.value) > 0 ? `+${input.value}` : input.value;
+	for (const input of $cropSliders) {
+		const value = Number(input.value) > 0 ? `+${input.value}` : input.value;
+
+		document.getElementById(`${input.id}-value`).value = input === $stitchFeather ? `${input.value}%` : value;
 		document.getElementById(`${input.id}-reset`).disabled = Number(input.value) === Number(input.defaultValue);
 	}
 }
@@ -632,6 +645,8 @@ function cropSnapshot() {
 	return {
 		crop: { ...crop },
 		adjustments: readCropAdjustments(),
+		reference: stitchPreview?.index ?? null,
+		feather: $stitchFeather.value,
 		aspect: $cropAspectMode.value,
 		ratioWidth: $cropRatioWidth.value,
 		ratioHeight: $cropRatioHeight.value
@@ -668,6 +683,10 @@ function moveCropHistory(direction) {
 	$cropAspectMode.value = state.aspect;
 	$cropRatioWidth.value = state.ratioWidth;
 	$cropRatioHeight.value = state.ratioHeight;
+
+	selectStitchReference(state.reference);
+
+	$stitchFeather.value = state.feather;
 
 	for (const input of $cropAdjustmentInputs) {
 		input.value = state.adjustments[input.id.slice(5)];
@@ -718,6 +737,13 @@ function resetCropTab(tab) {
 		};
 
 		resetCropAspect();
+	}
+
+	if (tab === "all") {
+		selectStitchReference(null);
+
+		$stitchGuides.checked = false;
+		$stitchGuidesHint.hidden = true;
 	}
 
 	const panel = tab === "all" ? $cropModal : document.getElementById(`crop-panel-${tab}`);
@@ -772,36 +798,162 @@ function selectCropTab(selected) {
 
 	$cropStage.classList.toggle("crop-stage-readonly", selected !== $cropTabs[0]);
 	cropDrag = null;
+
+	if (selected === $stitchTab && !$stitchReferences.childElementCount) {
+		renderStitchReferences();
+	}
+
+	renderCropPreview();
+}
+
+function updateCropApply() {
+	$applyCropBtn.disabled = !$cropRatioError.hidden || $cropModal.classList.contains("loading") || Boolean(stitchPreview && !stitchPreview.image);
+	$applyCropBtn.textContent = stitchPreview ? "Apply Stitch" : "Apply Changes";
+}
+
+function setupStitch(job) {
+	$stitchTab.hidden = !job?.croppedReferences?.some(Boolean);
+	$stitchGuides.checked = false;
+	$stitchGuidesHint.hidden = true;
+	$stitchFeather.value = job?.stitch?.feather || 0;
+
+	selectStitchReference(job?.stitch?.index ?? null);
+}
+
+function renderStitchReferences() {
+	cropJob.croppedReferences.forEach((reference, index) => {
+		if (!reference) {
+			return;
+		}
+
+		const button = document.createElement("button"),
+			image = document.createElement("img"),
+			label = document.createElement("span");
+
+		button.type = "button";
+		button.value = index;
+		button.setAttribute("aria-pressed", String(stitchPreview?.index === index));
+		label.textContent = `Reference ${index + 1}`;
+		image.alt = "";
+		image.draggable = false;
+
+		bindImage(image, reference.original, 256);
+
+		button.append(image, label);
+		$stitchReferences.append(button);
+
+		button.addEventListener("click", () => {
+			selectStitchReference(stitchPreview?.index === index ? null : index);
+			renderCropPreview();
+			commitCropHistory();
+		});
+	});
+}
+
+async function loadStitchPreview(preview) {
+	try {
+		const image = new Image(),
+			[url, info] = await Promise.all([preview.lease.url, assetInfo(preview.reference.original)]);
+
+		if (stitchPreview !== preview) {
+			return;
+		}
+
+		image.src = url;
+
+		await image.decode();
+
+		if (stitchPreview === preview) {
+			preview.image = image;
+			$stitchStatus.textContent = `Output: ${info.width} x ${info.height} px`;
+
+			updateCropApply();
+			renderCropPreview();
+		}
+	} catch (error) {
+		if (stitchPreview === preview) {
+			$stitchStatus.textContent = `Could not load the original: ${errorMessage(error)}`;
+
+			selectCropTab($stitchTab);
+		}
+	}
+}
+
+function selectStitchReference(index) {
+	if (index === (stitchPreview?.index ?? null)) {
+		return;
+	}
+
+	const reference = cropJob?.croppedReferences?.[index];
+
+	for (const button of $stitchReferences.children) {
+		button.setAttribute("aria-pressed", String(Number(button.value) === index));
+	}
+
+	stitchPreview?.lease.release();
+	stitchPreview = null;
+	$stitchStatus.textContent = "";
+	$stitchSettings.hidden = !reference;
+
+	if (reference) {
+		stitchPreview = {
+			index: index,
+			reference: reference,
+			lease: acquireImage(reference.original, 1000),
+			image: null
+		};
+
+		$stitchStatus.textContent = "Loading original...";
+
+		loadStitchPreview(stitchPreview);
+	}
+
+	updateCropApply();
 }
 
 function renderCropPreview() {
-	if (!cropSourceImage?.complete || !cropSourceImage.naturalWidth) {
+	const stitching = stitchPreview && $cropStage.classList.contains("crop-stage-readonly");
+
+	$cropSelection.hidden = Boolean(stitching);
+
+	if (!cropSourceImage?.complete || !cropSourceImage.naturalWidth || (stitching && !stitchPreview.image)) {
+		$cropImage.width = 1;
+		$cropImage.height = 1;
+
 		return;
 	}
 
-	const adjustments = readCropAdjustments(),
-		frame = imageFrame(cropSourceImage.naturalWidth, cropSourceImage.naturalHeight, adjustments),
-		scale = Math.min(1, 1000 / Math.max(frame.width, frame.height)),
-		canvas = $cropImage;
+	const adjustments = readCropAdjustments();
 
-	canvas.width = Math.max(1, Math.round(frame.width * scale));
-	canvas.height = Math.max(1, Math.round(frame.height * scale));
+	if (stitching) {
+		if (cropComparing) {
+			renderEditedImage($cropImage, stitchPreview.image, {});
+		} else {
+			adjustments.crop = crop;
 
-	const context = canvas.getContext("2d", { willReadFrequently: true });
+			const showGuides = $stitchGuides.checked && $stitchTab.getAttribute("aria-selected") === "true";
+
+			renderEditedImage($stitchPatch, cropSourceImage, adjustments);
+			drawStitchedImage($cropImage, stitchPreview.image, $stitchPatch, stitchPreview.reference, $stitchFeather.valueAsNumber, showGuides);
+		}
+
+		return;
+	}
 
 	if (cropComparing) {
-		const originalScale = Math.min(canvas.width / cropSourceImage.naturalWidth, canvas.height / cropSourceImage.naturalHeight),
-			width = cropSourceImage.naturalWidth * originalScale,
-			height = cropSourceImage.naturalHeight * originalScale;
+		const frame = imageFrame(cropSourceImage.naturalWidth, cropSourceImage.naturalHeight, adjustments),
+			scale = Math.min(frame.width / cropSourceImage.naturalWidth, frame.height / cropSourceImage.naturalHeight),
+			width = cropSourceImage.naturalWidth * scale,
+			height = cropSourceImage.naturalHeight * scale;
 
-		context.drawImage(cropSourceImage, (canvas.width - width) / 2, (canvas.height - height) / 2, width, height);
+		$cropImage.width = frame.width;
+		$cropImage.height = frame.height;
+		$cropImage.getContext("2d").drawImage(cropSourceImage, (frame.width - width) / 2, (frame.height - height) / 2, width, height);
 
 		return;
 	}
 
-	drawEditedImage(context, cropSourceImage, canvas.width, canvas.height, adjustments);
-
-	adjustImageTones(context, canvas.width, canvas.height, adjustments);
+	renderEditedImage($cropImage, cropSourceImage, adjustments);
 }
 
 function openCropModal(item, isGeneration = false) {
@@ -813,6 +965,8 @@ function openCropModal(item, isGeneration = false) {
 	cropController = new AbortController();
 	cropItem = isGeneration ? null : item;
 	cropJob = isGeneration ? item : null;
+
+	setupStitch(cropJob);
 
 	crop = item.crop ? { ...item.crop } : { x: 0, y: 0, width: 1, height: 1 };
 	cropOriginalRatio = 1;
@@ -830,8 +984,10 @@ function openCropModal(item, isGeneration = false) {
 
 	$cropTitle.textContent = isGeneration ? "Edit Generation" : "Edit Reference";
 
+	const initialTab = stitchPreview ? $stitchTab : $cropTabs[0];
+
 	updateCropAdjustments();
-	selectCropTab($cropTabs[0]);
+	selectCropTab(initialTab);
 
 	cropHistory = new EditHistory(cropSnapshot());
 
@@ -864,7 +1020,7 @@ function openCropModal(item, isGeneration = false) {
 
 	bindImage(source, original, 1000);
 	$cropModal.classList.add("open");
-	$cropTabs[0].focus();
+	initialTab.focus();
 
 	requestAnimationFrame(renderCropSelection);
 }
@@ -878,6 +1034,13 @@ function closeCropModal() {
 		releaseImage(cropSourceImage);
 	}
 
+	selectStitchReference(null);
+	releaseImages($stitchReferences);
+
+	$stitchReferences.replaceChildren();
+
+	$stitchPatch.width = 1;
+	$stitchPatch.height = 1;
 	$cropImage.width = 1;
 	$cropImage.height = 1;
 	$applyCropBtn.disabled = false;
@@ -1506,6 +1669,10 @@ function loadSettings(job) {
 	referenceImages = (payload.images || []).slice(0, MaxImages).map((id, index) => {
 		if (job.templateSlots?.includes(index)) {
 			return { original: id, replace: true };
+		}
+
+		if (job.croppedReferences?.[index]) {
+			return structuredClone(job.croppedReferences[index]);
 		}
 
 		return { original: id, processed: id };
@@ -2251,6 +2418,7 @@ async function startGenerationJob(retryJob = null) {
 
 		delete job.originalResult;
 		delete job.crop;
+		delete job.stitch;
 
 		for (const key of ImageAdjustmentKeys) {
 			delete job[key];
@@ -2277,6 +2445,11 @@ async function startGenerationJob(retryJob = null) {
 			referenceResolution: Number($maxRefResolution.value),
 			payload: payload,
 		};
+
+		// Keep the original and its crop local to the job, outside the generation request.
+		if (referenceImages.some(item => item.crop)) {
+			job.croppedReferences = referenceImages.map(item => item.crop ? structuredClone(item) : null);
+		}
 
 		jobs.unshift(job);
 	}
@@ -3145,19 +3318,28 @@ $resizeForm.addEventListener("submit", async event => {
 	}
 });
 
-$cropTabs.forEach((tab, index) => {
+$stitchGuides.addEventListener("change", () => {
+	$stitchGuidesHint.hidden = !$stitchGuides.checked;
+
+	renderCropPreview();
+});
+
+$cropTabs.forEach(tab => {
 	tab.addEventListener("click", () => selectCropTab(tab));
 
 	tab.addEventListener("keydown", event => {
+		const tabs = Array.from($cropTabs).filter(button => !button.hidden),
+			index = tabs.indexOf(tab);
+
 		let next = index;
 
 		switch (event.key) {
 			case "ArrowLeft":
-				next = (index + $cropTabs.length - 1) % $cropTabs.length;
+				next = (index + tabs.length - 1) % tabs.length;
 
 				break;
 			case "ArrowRight":
-				next = (index + 1) % $cropTabs.length;
+				next = (index + 1) % tabs.length;
 
 				break;
 			case "Home":
@@ -3165,7 +3347,7 @@ $cropTabs.forEach((tab, index) => {
 
 				break;
 			case "End":
-				next = $cropTabs.length - 1;
+				next = tabs.length - 1;
 
 				break;
 			default:
@@ -3173,8 +3355,9 @@ $cropTabs.forEach((tab, index) => {
 		}
 
 		event.preventDefault();
-		selectCropTab($cropTabs[next]);
-		$cropTabs[next].focus();
+
+		selectCropTab(tabs[next]);
+		tabs[next].focus();
 	});
 });
 
@@ -3227,7 +3410,7 @@ $cropRedo.addEventListener("click", () => moveCropHistory(1));
 $cropModal.addEventListener("keydown", event => {
 	const undo = event.key.toLowerCase() === "z",
 		redo = event.key.toLowerCase() === "y",
-		textInput = event.target.matches('input:not([type="range"]), textarea, [contenteditable="true"]');
+		textInput = event.target.matches('input:not([type="range"], [type="checkbox"]), textarea, [contenteditable="true"]');
 
 	if (!(event.ctrlKey || event.metaKey) || event.altKey || textInput || (!undo && !redo)) {
 		return;
@@ -3292,9 +3475,11 @@ $applyCropBtn.addEventListener("click", async () => {
 		item = cropItem,
 		signal = cropController.signal,
 		original = job ? job.originalResult || job.result : item.original,
-		hasEdits = Boolean(selection || Object.values(adjustments).some(Boolean) || item?.resizeMax),
+		stitch = stitchPreview ? { index: stitchPreview.index, feather: $stitchFeather.valueAsNumber } : undefined,
+		hasEdits = Boolean(selection || stitch || Object.values(adjustments).some(Boolean) || item?.resizeMax),
 		edits = {
 			crop: selection,
+			stitch: stitch && { reference: stitchPreview.reference, feather: stitch.feather },
 			...adjustments,
 			max: item?.resizeMax || 0,
 			format: "image/png",
@@ -3312,6 +3497,7 @@ $applyCropBtn.addEventListener("click", async () => {
 
 			job.result = result;
 			job.crop = selection;
+			job.stitch = stitch;
 
 			Object.assign(job, adjustments);
 
@@ -3345,13 +3531,13 @@ $applyCropBtn.addEventListener("click", async () => {
 		}
 	} finally {
 		if (session === cropSession) {
-			$applyCropBtn.disabled = false;
 			$cropModal.classList.remove("loading");
+			updateCropApply();
 		}
 	}
 });
 
-$cropAdjustmentInputs.forEach(input => {
+$cropSliders.forEach(input => {
 	const label = input.labels[0],
 		heading = document.createElement("div"),
 		reset = document.createElement("button"),

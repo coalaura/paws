@@ -330,7 +330,8 @@ export function assetInfo(id) {
 }
 
 export async function deriveAsset(id, options = {}, signal) {
-	const release = retainAsset(id);
+	const release = retainAsset(id),
+		releaseOriginal = options.stitch && retainAsset(options.stitch.reference.original);
 
 	try {
 		signal?.throwIfAborted();
@@ -339,7 +340,7 @@ export async function deriveAsset(id, options = {}, signal) {
 
 		signal?.throwIfAborted();
 
-		const noEdits = !options.crop && !hasImageAdjustments(options),
+		const noEdits = !options.crop && !options.stitch && !hasImageAdjustments(options),
 			fitsSize = !options.max || Math.max(info.width, info.height) <= options.max,
 			matchesFormat = !options.format || options.format === info.type;
 
@@ -350,7 +351,13 @@ export async function deriveAsset(id, options = {}, signal) {
 		const crop = options.crop,
 			format = options.format || info.type,
 			rectangle = crop ? [crop.x, crop.y, crop.width, crop.height] : null,
-			key = JSON.stringify([id, rectangle, imageAdjustments(options), options.max || 0, format]);
+			parts = [id, rectangle, imageAdjustments(options), options.max || 0, format];
+
+		if (options.stitch) {
+			parts.push(options.stitch);
+		}
+
+		const key = JSON.stringify(parts);
 
 		return await shareDerivative(key, async sharedSignal => {
 			const existing = await database.assetInfo.where("derivativeKey").equals(key).first();
@@ -361,7 +368,13 @@ export async function deriveAsset(id, options = {}, signal) {
 				return existing.id;
 			}
 
-			const result = await processBlob(await assetBlob(id), { ...options, format: format }, sharedSignal);
+			const edits = { ...options, format: format };
+
+			if (options.stitch) {
+				edits.stitchBlob = await assetBlob(options.stitch.reference.original);
+			}
+
+			const result = await processBlob(await assetBlob(id), edits, sharedSignal);
 
 			sharedSignal.throwIfAborted();
 
@@ -377,6 +390,7 @@ export async function deriveAsset(id, options = {}, signal) {
 		}, signal);
 	} finally {
 		release();
+		releaseOriginal?.();
 	}
 }
 
@@ -552,6 +566,12 @@ async function collectAssets() {
 			for (const id of job.payload.images || []) {
 				live.add(id);
 				referenceThumbnails.add(id);
+			}
+
+			for (const reference of job.croppedReferences || []) {
+				if (reference) {
+					live.add(reference.original);
+				}
 			}
 		}
 
