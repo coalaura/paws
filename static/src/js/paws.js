@@ -2067,7 +2067,7 @@ function createJobDOM(job) {
 	if (modelAuthor) {
 		const modelIcon = document.createElement("img");
 
-		modelIcon.src = `/labs/${modelAuthor}.png`;
+		modelIcon.src = `/icons/${modelAuthor}.svg`;
 		modelIcon.className = "model-provider-icon";
 
 		modelIndicator.appendChild(modelIcon);
@@ -2718,7 +2718,7 @@ async function loadData() {
 				option.textContent = model.name;
 
 				if (model.author) {
-					option.dataset.icon = `/labs/${model.author}.png`;
+					option.dataset.icon = `/icons/${model.author}.svg`;
 				}
 
 				if (model.pricing) {
